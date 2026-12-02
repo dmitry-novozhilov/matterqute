@@ -75,6 +75,8 @@ func (m *MainWindow) feedFor(id string) *Feed {
 		return f
 	}
 	f := NewFeed(m.feedDeps)
+	f.backdrop = m.chatBackground
+	f.backdropOn = f.backdrop.enabled()
 	f.shown = false
 	f.OnNeedOlder = func() {
 		if m.current == id {

@@ -19,6 +19,66 @@ func TestFormatDuration(t *testing.T) {
 	}
 }
 
+func TestVideoReadback(t *testing.T) {
+	onMain(func() {
+		format := multimedia.NewQVideoFrameFormat2(tmp(qt.NewQSize2(16, 12)), multimedia.QVideoFrameFormat__Format_RGBX8888)
+		defer free(format)
+		frame := multimedia.NewQVideoFrame2(format)
+		defer free(frame)
+		// Валидный кадр, который сейчас нельзя прочитать. Как и при сбое
+		// драйвера, IsValid возвращает true, но Map(ReadOnly) не проходит.
+		if !frame.IsValid() || !frame.Map(multimedia.QVideoFrame__WriteOnly) {
+			t.Error("could not prepare the test frame")
+			return
+		}
+		var r videoReadback
+		calls := 0
+		r.read(frame, func(img *qt.QImage) {
+			calls++
+			defer free(img)
+			if img != nil {
+				t.Error("unreadable frame was not dropped")
+			}
+		})
+		r.read(frame, func(img *qt.QImage) {
+			free(img)
+			t.Error("readback queued a second frame while busy")
+		})
+		if !waitFor(t, "failed frame readback", func() bool { return !r.busy }) {
+			return
+		}
+		if calls != 1 || frame.MapMode() != multimedia.QVideoFrame__WriteOnly {
+			t.Error("failed readback changed the original mapping or did not notify the caller")
+			return
+		}
+		frame.Unmap()
+
+		r.read(frame, func(img *qt.QImage) {
+			calls++
+			defer free(img)
+			if img == nil || img.Width() != 16 || img.Height() != 12 {
+				t.Error("next readable frame did not produce a 16x12 image")
+			}
+		})
+		if !waitFor(t, "successful frame readback", func() bool { return !r.busy }) {
+			return
+		}
+		if calls != 2 || frame.IsMapped() {
+			t.Error("successful readback did not notify the caller or release the mapping")
+		}
+
+		r.read(frame, func(img *qt.QImage) {
+			free(img)
+			t.Error("readback notified a closed player")
+		})
+		r.stopped = true
+		waitFor(t, "closed player readback cleanup", func() bool { return !r.busy })
+		if frame.IsMapped() {
+			t.Error("readback did not release the mapping after stopping")
+		}
+	})
+}
+
 // Ролик в ленте: превью с кадром и длительностью, клик — плеер, который играет.
 func TestVideo(t *testing.T) {
 	_, s := startFake(t, model.CollapsedThreadsAlwaysOn)

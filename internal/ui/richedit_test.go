@@ -179,25 +179,42 @@ func TestComposerFormatting(t *testing.T) {
 		paste("раз\nдва")
 		check("pasted list", send(), "- раз\n- два")
 
-		// Ссылка через окно: на выделенный текст, адрес без схемы — https.
-		typeText("see docs")
-		selectText(4, 8)
-		c.editLink()
-		d := c.acts.linkDialog
-		var edits []*qt.QLineEdit
-		for _, o := range descendants(d.w.QObject) {
-			if o.Inherits("QLineEdit") {
-				edits = append(edits, qt.UnsafeNewQLineEdit(o.UnsafePointer()))
+		// Выделенное заполняет одно поле, в другое можно сразу вставить из буфера.
+		for _, tc := range []struct {
+			selected, clipboard, text, addr string
+			focus                           int
+		}{
+			{"docs", "go.dev/doc", "docs", "", 1},
+			{"https://go.dev/doc", "docs", "", "https://go.dev/doc", 0},
+		} {
+			c.edit.SetPlainText("see " + tc.selected + " now")
+			selectText(4, 4+len(tc.selected))
+			qt.QGuiApplication_Clipboard().SetText(tc.clipboard)
+			c.acts.link.Trigger()
+			d := c.acts.linkDialog
+			var edits []*qt.QLineEdit
+			for _, o := range descendants(d.w.QObject) {
+				if o.Inherits("QLineEdit") {
+					edits = append(edits, qt.UnsafeNewQLineEdit(o.UnsafePointer()))
+				}
 			}
+			if len(edits) != 2 {
+				t.Errorf("link dialog fields: got %d, want 2", len(edits))
+				return
+			}
+			settle()
+			check("link dialog text", edits[0].Text(), tc.text)
+			check("link dialog address", edits[1].Text(), tc.addr)
+			if !edits[tc.focus].HasFocus() {
+				t.Errorf("link dialog with %q selected: want focus in field %d", tc.selected, tc.focus)
+			}
+			edits[tc.focus].Paste()
+			if tc.focus == 1 {
+				shotWidget(t, d.w.QWidget, "composer-link")
+			}
+			labelled(d.w.QObject, "Готово").Click()
+			check("link", send(), "see [docs](https://go.dev/doc) now")
 		}
-		if len(edits) != 2 || edits[0].Text() != "docs" {
-			t.Errorf("link dialog fields %d, text %q", len(edits), edits[0].Text())
-			return
-		}
-		edits[1].SetText("go.dev/doc")
-		shotWidget(t, d.w.QWidget, "composer-link")
-		labelled(d.w.QObject, "Готово").Click()
-		check("link", send(), "see [docs](https://go.dev/doc)")
 
 		// Черновик с оформлением переживает переход в другой канал и смену темы.
 		typeText("**черновик** и `код`")
@@ -300,6 +317,31 @@ func TestComposerTypedCodeFence(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestLooksLikeLink(t *testing.T) {
+	for _, tc := range []struct {
+		selected string
+		want     bool
+	}{
+		{"https://go.dev/doc?q=1#intro", true},
+		{"go.dev/doc", true},
+		{"пример.рф", true},
+		{"localhost:8065", true},
+		{"[2001:db8::1]:8065", true},
+		{"mailto:user@example.com", true},
+		{"", false},
+		{"Документация", false},
+		{"https://go.dev/doc и примеры", false},
+		{"https://", false},
+		{".gitignore", false},
+		{"v1.2.3", false},
+		{"@username", false},
+	} {
+		if got := looksLikeLink(tc.selected); got != tc.want {
+			t.Errorf("looksLikeLink(%q) = %v, want %v", tc.selected, got, tc.want)
+		}
 	}
 }
 

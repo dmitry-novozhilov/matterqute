@@ -36,10 +36,11 @@ type App struct {
 	tokens *config.Tokens
 	log    *slog.Logger
 
-	shell    *Shell
-	tray     *Tray    // nil — трея нет
-	notifier Notifier // nil — без уведомлений
-	launcher Badge    // nil — без счётчика на значке в доке
+	shell          *Shell
+	tray           *Tray    // nil — трея нет
+	notifier       Notifier // nil — без уведомлений
+	launcher       Badge    // nil — без счётчика на значке в доке
+	chatBackground chatBackground
 
 	servers []*server  // в порядке cfg.Servers
 	active  *server    // показанный сервер; nil — страница «Добавить сервер»
@@ -73,6 +74,21 @@ func (a *App) SetLauncher(b Badge) { a.launcher = b }
 
 func NewApp(cfg *config.Config, tokens *config.Tokens, log *slog.Logger) *App {
 	a := &App{cfg: cfg, tokens: tokens, log: log, shell: NewShell()}
+	a.chatBackground.settings = cfg.ChatBackground
+	if !cfg.ChatBackground.Disabled {
+		tile, err := loadChatTexture(cfg.ChatBackground)
+		if err != nil {
+			log.Warn("chat texture", "err", err)
+		}
+		a.chatBackground.tile = tile
+	}
+	a.shell.w.OnDestroyed(func() {
+		free(a.chatBackground.tile)
+		a.chatBackground.tile = nil
+	})
+	a.shell.OnChatBackground = func() {
+		showChatBackgroundDialog(a.shell.w.QWidget, &a.chatBackground, a.setChatBackground)
+	}
 	a.shell.OnLogout = func() {
 		if sv := a.active; sv != nil && sv.main != nil {
 			a.logout(sv)
@@ -189,6 +205,20 @@ func NewApp(cfg *config.Config, tokens *config.Tokens, log *slog.Logger) *App {
 	// последнее окно закрыли без трея — aboutToQuit (подключает main).
 	a.shell.OnQuit = a.BeforeQuit
 	return a
+}
+
+func (a *App) setChatBackground(settings config.ChatBackground, tile *qt.QPixmap) {
+	free(a.chatBackground.tile)
+	a.chatBackground = chatBackground{settings: settings, tile: tile}
+	a.cfg.ChatBackground = settings
+	a.saveConfig()
+	for _, sv := range a.servers {
+		if m := sv.main; m != nil && !m.closed {
+			m.eachFeed((*Feed).syncBackdrop)
+			m.panel.feed.syncBackdrop()
+			m.threadsList.Viewport().Update()
+		}
+	}
 }
 
 // BeforeQuit — приложение завершается: сохранить черновики и снимки серверов (один раз).
@@ -585,6 +615,9 @@ func (a *App) openMain(sv *server, s *mm.Session, show bool, st *savedState) {
 		lastChannel = c.LastChannel
 	}
 	m := NewMainWindow(s, a.log, lastChannel, a.cacheBase())
+	m.chatBackground = &a.chatBackground
+	m.panel.feed.backdrop = m.chatBackground // все треды, в том числе в личках один на один
+	m.panel.feed.syncBackdrop()
 	m.restore = st
 	if path := a.cfg.ScheduledPath(s.ServerURL); path != "" {
 		m.sched.path = path // отложенные, которые отправляет приложение, — с настройками, не в кэше

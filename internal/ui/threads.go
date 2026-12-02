@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"slices"
@@ -21,6 +22,15 @@ const threadsID = "@threads"
 // Роль данных элемента списка тредов: id корня.
 const threadIDRole = int(qt.UserRole) + 2
 
+const threadRowHeight = 80
+
+func threadRowID(it *qt.QListWidgetItem) string {
+	if it == nil {
+		return ""
+	}
+	return tmp(it.Data(threadIDRole)).ToString()
+}
+
 // ThreadPanel — правая панель с открытым тредом.
 type ThreadPanel struct {
 	w           *qt.QWidget
@@ -29,6 +39,7 @@ type ThreadPanel struct {
 	follow      *qt.QToolButton // подписаться на тред и отписаться (follow.go)
 	detach      *qt.QToolButton // в отдельное окно и обратно (threadwindow.go)
 	feed        *Feed
+	progress    *threadProgress
 	composer    *Composer
 	unsubscribe func()
 }
@@ -38,6 +49,7 @@ func NewThreadPanel(deps FeedDeps, onClose func()) *ThreadPanel {
 	p.head = newHeader("threadHeader", true, nil)
 	p.head.close.OnClicked(onClose)
 	p.feed = NewFeed(deps)
+	p.progress = newThreadProgress()
 	p.composer = NewComposer()
 	p.composer.SetPlaceholder("Ответить в треде")
 
@@ -46,6 +58,7 @@ func NewThreadPanel(deps FeedDeps, onClose func()) *ThreadPanel {
 	lay.SetSpacing(0)
 	lay.AddWidget(p.head.f.QWidget)
 	lay.AddWidget2(p.feed.Widget(), 1)
+	lay.AddWidget2(p.progress.w.QWidget, 1)
 	lay.AddWidget(p.composer.Widget())
 	p.w.SetVisible(false)
 	p.unsubscribe = OnThemeChanged(p.restyle)
@@ -55,37 +68,87 @@ func NewThreadPanel(deps FeedDeps, onClose func()) *ThreadPanel {
 
 func (p *ThreadPanel) restyle() {
 	p.head.close.SetIcon(icon("x", Pal().Tx2, 18))
+	p.progress.restyle()
 }
 
 func (p *ThreadPanel) dispose() {
 	p.unsubscribe()
+	p.progress.stop()
 	p.feed.dispose()
 	p.composer.dispose()
 }
 
+func (p *ThreadPanel) showProgress(stage string, started time.Time) {
+	p.feed.Widget().Hide()
+	p.progress.show(stage, started)
+}
+
+func (p *ThreadPanel) hideProgress() {
+	p.progress.w.Hide()
+	p.feed.Widget().Show()
+}
+
 // threadView — открытый в панели тред.
 type threadView struct {
-	rootID    string
-	channelID string // известен после загрузки
-	tl        *store.Timeline
+	rootID       string
+	channelID    string // известен после загрузки
+	tl           *store.Timeline
+	started      time.Time // время открытия, пока не показали сообщения; не сбрасывается при переподключении
+	focus        string    // ответ, который надо подсветить после загрузки
+	cancelLoad   context.CancelFunc
+	networkError bool // запрос не дошёл; обрыв WebSocket может обнаружиться позже
+}
+
+func (t *threadView) cancelRequest() {
+	if t.cancelLoad != nil {
+		t.cancelLoad()
+		t.cancelLoad = nil
+	}
 }
 
 // openThread показывает тред в правой панели и грузит его целиком.
 func (m *MainWindow) openThread(rootID string) { m.openThreadAt(rootID, "") }
 
 // openThreadAt — тред rootID с прокруткой к ответу focus и его подсветкой
-// (переход по ссылке на сообщение); уже открытый — не перезагружается.
+// (переход по ссылке на сообщение). Загруженный ответ показываем сразу.
 func (m *MainWindow) openThreadAt(rootID, focus string) {
-	if t := m.thread; t != nil && t.rootID == rootID && t.tl.Loaded && m.panel.w.IsVisible() && m.panel.feed.Has(focus) {
-		m.panel.feed.Highlight(focus) // перерисовка поста — до прокрутки: она ставит курсор
-		m.panel.feed.ScrollToPost(focus)
-		return
+	if t := m.thread; t != nil {
+		if t.rootID == rootID && t.tl.Loaded && m.panel.w.IsVisible() && (focus == "" || m.panel.feed.Has(focus)) {
+			if focus == "" {
+				m.showThreadPanel()
+				m.panel.composer.Focus()
+			} else {
+				m.panel.feed.Highlight(focus) // перерисовка поста — до прокрутки: она ставит курсор
+				m.panel.feed.ScrollToPost(focus)
+			}
+			return
+		}
+		if t.rootID == rootID && !m.panel.progress.w.IsHidden() {
+			if focus != "" {
+				t.focus = focus
+			}
+			m.showThreadPanel()
+			if t.cancelLoad == nil {
+				m.loadThread(t, true) // пока ждём WebSocket, можно снова попробовать REST
+			}
+			return
+		}
+		t.cancelRequest()
 	}
-	t := &threadView{rootID: rootID, tl: &store.Timeline{}}
+	t := &threadView{rootID: rootID, tl: &store.Timeline{}, started: time.Now(), focus: focus}
 	m.thread = t
 	m.panel.head.set(nil, m.threadTitleHTML(t), "")
-	m.panel.feed.Loading()
-	m.panel.feed.OnRetry = func() { m.openThread(rootID) }
+	m.updateFollowButton()
+	m.updateThreadWindowTitle()
+	m.panel.feed.Reset("")
+	m.panel.feed.OnRetry = nil
+	m.panel.composer.SetEnabled(false)
+	m.panel.composer.SwitchTo(rootID)
+	m.loadThread(t, true)
+	m.showThreadPanel()
+}
+
+func (m *MainWindow) showThreadPanel() {
 	m.panel.back.SetVisible(!m.threadDetached() && (m.search.query != "" || m.search.list != ""))
 	if w := m.threadWin; w != nil {
 		w.Show()
@@ -94,37 +157,85 @@ func (m *MainWindow) openThreadAt(rootID, focus string) {
 	} else {
 		m.showRight(m.panel.w)
 	}
-	m.panel.composer.SetEnabled(false)
-	m.panel.composer.SwitchTo(rootID)
-	m.loadThread(t, focus, true)
 }
 
-// loadThread грузит тред t целиком и показывает его в панели; focus — ответ,
-// к которому прокрутить; focusField — поставить курсор в поле ответа (при
-// перезагрузке после обрыва связи — нет: пользователь мог печатать в другом).
-func (m *MainWindow) loadThread(t *threadView, focus string, focusField bool) {
+func (m *MainWindow) threadLoadStage() string {
+	switch {
+	case m.online:
+		return threadLoadingMessages
+	case !m.banner.f.IsHidden():
+		return threadReconnecting
+	default:
+		return threadConnecting
+	}
+}
+
+// reloadThread — после восстановления связи: устаревший запрос отменяем,
+// уже показанную ленту не прячем, окно не поднимаем и фокус не перехватываем.
+func (m *MainWindow) reloadThread(t *threadView) {
+	t.cancelRequest()
+	nt := &threadView{rootID: t.rootID, channelID: t.channelID, tl: &store.Timeline{}, started: t.started, focus: t.focus}
+	m.thread = nt
+	m.loadThread(nt, false)
+}
+
+// loadThread грузит тред t целиком и показывает его в панели. Поле ответа
+// получает фокус только после явного открытия и если пользователь не ушёл
+// заниматься чем-то ещё, пока шёл запрос.
+func (m *MainWindow) loadThread(t *threadView, focusField bool) {
+	if !t.started.IsZero() {
+		m.panel.showProgress(m.threadLoadStage(), t.started)
+	}
 	rootID := t.rootID
 	crt := m.st.CRT()
+	inputAt := lastInput
+	ctx, cancel := context.WithTimeout(m.ctx, requestTimeout)
+	t.cancelLoad = cancel
+	t.networkError = false
 	go func() {
-		ctx, cancel := context.WithTimeout(m.ctx, requestTimeout)
-		defer cancel()
-		list, _, err := m.s.Client.GetPostThread(ctx, t.rootID, "", crt)
+		list, resp, err := m.s.Client.GetPostThread(ctx, rootID, "", crt)
+		timedOut := ctx.Err() == context.DeadlineExceeded
+		if err == nil && list == nil {
+			err = errors.New("empty thread response")
+		}
 		m.ui(func() {
 			if m.thread != t {
 				return
 			}
 			if err != nil {
-				err = fmt.Errorf("load thread %s: %w", rootID, err)
-				m.fail("load thread", err)
-				m.panel.feed.Error(err.Error())
+				t.cancelRequest()
+				t.networkError = timedOut || offline(resp, err)
+				wrapped := fmt.Errorf("load thread %s: %w", rootID, err)
+				if t.networkError && !m.online && !t.started.IsZero() {
+					m.log.Warn("load thread", "err", wrapped)
+					m.panel.showProgress(m.threadLoadStage(), t.started)
+					return // OnConnected перезапустит загрузку
+				}
+				m.fail("load thread", wrapped)
+				detail := err.Error()
+				switch {
+				case timedOut:
+					detail = "Сервер не ответил вовремя."
+				case t.networkError:
+					detail = "Сервер недоступен."
+				}
+				m.panel.hideProgress()
+				m.panel.feed.Error(detail)
+				m.panel.feed.OnRetry = func() { m.openThreadAt(rootID, t.focus) }
 				return
 			}
 			posts := store.PostsOf(list)
 			slices.SortFunc(posts, func(a, b *model.Post) int { return int(a.CreateAt - b.CreateAt) })
-			m.withUsers(postAuthors(posts), func() {
+			missing := m.st.MissingUsers(postAuthors(posts))
+			if len(missing) > 0 && m.online && !t.started.IsZero() {
+				m.panel.showProgress(threadLoadingProfiles, t.started)
+			}
+			m.withMissingUsers(ctx, missing, func() {
 				if m.thread != t {
 					return
 				}
+				t.cancelRequest()
+				t.started = time.Time{}
 				t.tl.Prepend(posts, false)
 				t.tl.Loaded = true
 				if root := t.tl.Get(rootID); root != nil {
@@ -136,14 +247,18 @@ func (m *MainWindow) loadThread(t *threadView, focus string, focusField bool) {
 				archived := m.st.Archived(t.channelID)
 				m.panel.feed.ReadOnly = archived
 				m.panel.composer.SetArchived(archived)
+				m.panel.hideProgress()
+				m.panel.feed.OnRetry = nil
 				m.panel.feed.SetPosts(t.tl.Posts, false)
 				m.requeueIn(m.panel.feed, t.channelID, rootID)
 				m.panel.composer.SetEnabled(t.channelID != "")
-				if focusField {
+				if focusField && inputAt == lastInput {
 					m.panel.composer.Focus()
 				}
 				m.updateScheduledNotes()
 				m.updateTypingNotes()
+				focus := t.focus
+				t.focus = ""
 				if focus != "" && m.panel.feed.Has(focus) {
 					m.panel.feed.Highlight(focus) // перерисовка поста — до прокрутки: она ставит курсор
 					m.panel.feed.ScrollToPost(focus)
@@ -171,8 +286,13 @@ func (m *MainWindow) closeThread() {
 		m.attachThread()
 		w.Close()
 	}
+	if t := m.thread; t != nil {
+		t.cancelRequest()
+	}
 	m.thread = nil
 	m.panel.w.SetVisible(false)
+	m.panel.hideProgress()
+	m.panel.feed.OnRetry = nil
 	m.updateScheduledNotes()
 	m.updateTypingNotes()
 }
@@ -288,7 +408,7 @@ func (m *MainWindow) showThreads() {
 }
 
 // setupThreadsList — список тредов (QListWidget#threads): строки рисует
-// делегат, фон выбора и разделители — QSS.
+// делегат. Без цветных полей фон выбора и разделители — QSS.
 func (m *MainWindow) setupThreadsList() {
 	l := m.threadsList
 	setName(l.QObject, "threads")
@@ -298,17 +418,30 @@ func (m *MainWindow) setupThreadsList() {
 	d := qt.NewQStyledItemDelegate2(l.QObject)
 	d.OnPaint(func(super func(*qt.QPainter, *qt.QStyleOptionViewItem, *qt.QModelIndex), p *qt.QPainter, opt *qt.QStyleOptionViewItem, idx *qt.QModelIndex) {
 		noFocusFrame(opt)
-		super(p, opt, idx)
-		if it := l.ItemFromIndex(idx); it != nil {
-			m.paintThreadRow(p, opt, tmp(it.Data(threadIDRole)).ToString())
+		t := m.st.Thread(threadRowID(l.ItemFromIndex(idx)))
+		if t != nil && m.chatBackground.enabled() {
+			m.paintThreadBackdrop(p, opt, idx.Row(), t.Post)
+		} else {
+			super(p, opt, idx)
 		}
+		m.paintThreadRow(p, opt, t)
 	})
 	d.OnSizeHint(func(super func(*qt.QStyleOptionViewItem, *qt.QModelIndex) *qt.QSize, opt *qt.QStyleOptionViewItem, idx *qt.QModelIndex) *qt.QSize {
-		return tmp(qt.NewQSize2(tmp(opt.Rect()).Width(), 80)) // Qt копирует ответ
+		return tmp(qt.NewQSize2(tmp(opt.Rect()).Width(), threadRowHeight)) // Qt копирует ответ
 	})
 	l.SetItemDelegate(d.QAbstractItemDelegate)
-	l.OnItemClicked(func(it *qt.QListWidgetItem) {
-		if id := tmp(it.Data(threadIDRole)).ToString(); id != "" {
+	l.OnMousePressEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
+		// itemClicked приходит при отпускании. Если за это время список
+		// перестроился (например, пришёл ответ), Qt теряет нажатую строку.
+		// Берём id и открываем тред сразу по нажатию левой кнопки.
+		id := ""
+		if e.Button() == qt.LeftButton {
+			pos := tmp(e.Position())
+			id = threadRowID(l.ItemAt(tmp(pos.ToPoint())))
+		}
+		super(e)
+		if id != "" {
+			m.log.Debug("open thread from list", "thread", id)
 			m.openThread(id)
 		}
 	})
@@ -323,24 +456,37 @@ func (m *MainWindow) refreshThreads() {
 	if m.current != threadsID {
 		return
 	}
-	selected := ""
-	if it := m.threadsList.CurrentItem(); it != nil {
-		selected = tmp(it.Data(threadIDRole)).ToString()
-	}
-	m.threadsList.Clear()
+	l := m.threadsList
 	threads := m.st.Threads()
+	// Метаданные строк (прочитано, профиль автора) делегат берёт из store.
+	// Если состав и порядок не поменялись, достаточно обновить отрисовку.
+	if len(threads) > 0 && len(threads) == l.Count() {
+		sameOrder := true
+		for i, t := range threads {
+			if threadRowID(l.Item(i)) != t.PostId {
+				sameOrder = false
+				break
+			}
+		}
+		if sameOrder {
+			l.Viewport().Update()
+			return
+		}
+	}
+	selected := threadRowID(l.CurrentItem())
+	l.Clear()
 	if len(threads) == 0 {
 		it := qt.NewQListWidgetItem()
 		it.SetFlags(qt.NoItemFlags)
-		m.threadsList.AddItemWithItem(it)
+		l.AddItemWithItem(it)
 		return
 	}
 	for _, t := range threads {
 		it := qt.NewQListWidgetItem()
 		it.SetData(threadIDRole, tmp(qt.NewQVariant11(t.PostId)))
-		m.threadsList.AddItemWithItem(it)
+		l.AddItemWithItem(it)
 		if t.PostId == selected {
-			m.threadsList.SetCurrentItem(it)
+			l.SetCurrentItem(it)
 		}
 	}
 }
@@ -355,7 +501,7 @@ func threadMeta(t *model.ThreadResponse) string {
 	return meta
 }
 
-func (m *MainWindow) paintThreadRow(p *qt.QPainter, opt *qt.QStyleOptionViewItem, id string) {
+func (m *MainWindow) paintThreadRow(p *qt.QPainter, opt *qt.QStyleOptionViewItem, t *model.ThreadResponse) {
 	pal := Pal()
 	r := tmp(opt.Rect())
 	x, y, w := r.X()+16, r.Y(), r.Width()-32
@@ -367,7 +513,6 @@ func (m *MainWindow) paintThreadRow(p *qt.QPainter, opt *qt.QStyleOptionViewItem
 		p.DrawText7(x, y, width, h, int(align|qt.AlignVCenter), s)
 		return fm.HorizontalAdvance(s)
 	}
-	t := m.st.Thread(id)
 	if t == nil {
 		text("Тредов пока нет", r.X(), y, r.Width(), r.Height(), pixelFont(14, qt.QFont__Normal), pal.Tx2, qt.AlignHCenter)
 		return

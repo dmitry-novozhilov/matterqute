@@ -27,7 +27,7 @@
 - **Integrations:** webhook attachments, bot buttons and menus, interactive dialogs, slash commands.
 - **Status and notifications:** presence, a custom status with emoji and expiry, Do Not Disturb, automatic "Away" when idle. Notifications follow the same rules as in the web client.
 - **Several servers** in one window, switching with Ctrl+1…9.
-- **Appearance:** light, dark or system theme, fonts, zoom.
+- **Appearance:** light, dark or system theme, fonts, zoom, and optional pastel backgrounds by author in light-theme channels, DMs, threads, and the Threads list, with built-in or custom textures.
 
 ![A Grafana alert with buttons, quick reactions and the dark theme](docs/screenshots/dark.png)
 

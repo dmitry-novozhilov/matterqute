@@ -20,6 +20,7 @@ type inlineVideo struct {
 	mp     *multimedia.QMediaPlayer
 	audio  *multimedia.QAudioOutput
 	frame  *qt.QImage // последний кадр; nil — ещё не было
+	frames videoReadback
 	thumb  *qt.QPixmap
 	status string // «Загружаем видео…» или ошибка; "" — видео готово
 	path   string
@@ -72,17 +73,16 @@ func newInlineVideo(f *Feed, fi *model.FileInfo) *inlineVideo {
 	sink := multimedia.NewQVideoSink2(v.w.QObject)
 	v.mp.SetVideoSink(sink)
 	sink.OnVideoFrameChanged(func(fr *multimedia.QVideoFrame) {
-		if fr.IsValid() {
+		v.frames.read(fr, func(img *qt.QImage) {
+			if img == nil {
+				return // оставляем прежний кадр или превью
+			}
 			// Кадр ролика — мегабайты, и их десятки в секунду: прежний
 			// удаляем сразу, сборщик мусора Go о его размере не знает.
-			if img := fr.ToImage(); !img.IsNull() {
-				free(v.frame)
-				v.frame = img
-				v.w.Update()
-			} else {
-				free(img)
-			}
-		}
+			free(v.frame)
+			v.frame = img
+			v.w.Update()
+		})
 	})
 	v.w.OnPaintEvent(func(_ func(*qt.QPaintEvent), _ *qt.QPaintEvent) { v.paint() })
 	v.w.OnMousePressEvent(func(_ func(*qt.QMouseEvent), e *qt.QMouseEvent) {
@@ -197,6 +197,7 @@ func (v *inlineVideo) fullscreen() {
 }
 
 func (v *inlineVideo) stop() {
+	v.frames.stopped = true
 	v.mp.Stop()
 	v.w.Hide()
 	v.w.DeleteLater()

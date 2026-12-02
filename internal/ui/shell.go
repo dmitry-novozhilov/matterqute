@@ -64,6 +64,7 @@ type Shell struct {
 	OnAddServer      func()
 	OnRemoveServer   func() // «Удалить сервер…» — текущий
 	OnTrayColors     func() // «Вид → Значок в трее…»
+	OnChatBackground func() // «Вид → Фон чатов…»
 	OnBrowseChannels func() // «Файл → Обзор каналов…» — на текущем сервере
 	OnSwitcher       func() // «Файл → Перейти к каналу…» — на текущем сервере
 	OnNewMessage     func() // «Файл → Новое личное сообщение…»
@@ -167,6 +168,11 @@ func NewShell() *Shell {
 	fontsAct := view.QWidget.AddActionWithText("Шрифты…")
 	fontsAct.OnTriggered(func() { showFontsDialog(s.w.QWidget) })
 	s.buildZoomMenu(view.AddMenuWithTitle("Масштаб"))
+	view.QWidget.AddActionWithText("Фон чатов…").OnTriggered(func() {
+		if s.OnChatBackground != nil {
+			s.OnChatBackground()
+		}
+	})
 	typing := view.AddMenuWithTitle("«Печатает…»")
 	showTyping := typing.QWidget.AddActionWithText("Показывать, кто печатает")
 	sendTyping := typing.QWidget.AddActionWithText("Сообщать, что печатаю я")

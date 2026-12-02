@@ -26,21 +26,32 @@ type Server struct {
 }
 
 type Config struct {
-	Servers   []Server `json:"servers"`
-	Active    string   `json:"active"`               // URL сервера, открытого последним
-	Theme     string   `json:"theme,omitempty"`      // system, light, dark; пусто — system
-	Window    Window   `json:"window,omitzero"`      // окно и колонки, как их оставили
-	Fonts     Fonts    `json:"fonts,omitzero"`       // шрифты сайдбара, ленты, моноширинного; пусто — по дизайну
-	Zoom      int      `json:"zoom,omitempty"`       // масштаб шрифтов, %; 0 — 100
-	Tray      Tray     `json:"tray,omitzero"`        // цвета значка в трее; пусто — по панели
-	FormatBar bool     `json:"format_bar,omitempty"` // панель оформления над полем ввода
-	Typing    Typing   `json:"typing,omitzero"`      // «печатает…»: показывать ли и сообщать ли
+	Servers        []Server       `json:"servers"`
+	Active         string         `json:"active"`               // URL сервера, открытого последним
+	Theme          string         `json:"theme,omitempty"`      // system, light, dark; пусто — system
+	Window         Window         `json:"window,omitzero"`      // окно и колонки, как их оставили
+	Fonts          Fonts          `json:"fonts,omitzero"`       // шрифты сайдбара, ленты, моноширинного; пусто — по дизайну
+	Zoom           int            `json:"zoom,omitempty"`       // масштаб шрифтов, %; 0 — 100
+	Tray           Tray           `json:"tray,omitzero"`        // цвета значка в трее; пусто — по панели
+	FormatBar      bool           `json:"format_bar,omitempty"` // панель оформления над полем ввода
+	Typing         Typing         `json:"typing,omitzero"`      // «печатает…»: показывать ли и сообщать ли
+	ChatBackground ChatBackground `json:"chat_background,omitzero"`
 	// NoTaskbarAlert — не мигать значком окна на панели задач при уведомлении.
 	NoTaskbarAlert bool `json:"no_taskbar_alert,omitempty"`
 	// NoSpellcheck — не проверять орфографию в поле ввода.
 	NoSpellcheck bool `json:"no_spellcheck,omitempty"`
 
 	path string
+}
+
+// ChatBackground — цветные поля авторов в светлой теме. Пустая текстура —
+// встроенная по умолчанию; "none" — без фактуры, "file" — картинка из File.
+type ChatBackground struct {
+	Disabled   bool   `json:"disabled,omitempty"`
+	Texture    string `json:"texture,omitempty"`
+	File       string `json:"file,omitempty"`
+	Brightness *int   `json:"brightness,omitempty"` // насыщенность, 0–100; nil — по умолчанию
+	Lightness  *int   `json:"lightness,omitempty"`  // светлость HSL в процентах; nil — по теме
 }
 
 // Tray — значок в трее: цвета (#rrggbb, пусто — по теме панели) и размер цифр.

@@ -2,8 +2,11 @@ package ui
 
 import (
 	"fmt"
+	"net"
 	"net/url"
+	"regexp"
 	"strings"
+	"unicode"
 
 	qt "github.com/mappu/miqt/qt6"
 
@@ -43,7 +46,9 @@ func (c *Composer) buildFormatBar() {
 		x.OnTriggered(func() {
 			do()
 			c.syncFormat()
-			c.edit.SetFocus()
+			if x != a.link { // у ссылки фокус остаётся в диалоге
+				c.edit.SetFocus()
+			}
 		})
 		c.edit.AddAction(x)
 		a.icons[x] = iconName
@@ -153,10 +158,16 @@ func (c *Composer) editLink() {
 		c.edit.SetTextCursor(cur)
 	}
 	selected := strings.NewReplacer(" ", " ", " ", " ").Replace(cur.SelectedText())
+	label, href := selected, sp.Link
+	candidate := strings.TrimSpace(selected)
+	selectedURL := href == "" && looksLikeLink(candidate)
+	if selectedURL {
+		label, href = "", candidate
+	}
 	d := newDialog(c.w, "Ссылка")
 	c.acts.linkDialog = d
-	text := qt.NewQLineEdit3(selected)
-	addr := qt.NewQLineEdit3(sp.Link)
+	text := qt.NewQLineEdit3(label)
+	addr := qt.NewQLineEdit3(href)
 	addr.SetPlaceholderText("https://")
 	d.lay.AddWidget(fieldLabel("Текст").QWidget)
 	d.lay.AddWidget(text.QWidget)
@@ -171,7 +182,9 @@ func (c *Composer) editLink() {
 	}
 	d.buttons("Готово", func() { c.applyLink(cur, selected, text.Text(), addr.Text()) })
 	d.w.Show()
-	if selected == "" || sp.Link != "" {
+	if selectedURL {
+		text.SetFocus()
+	} else {
 		addr.SetFocus()
 	}
 }
@@ -199,6 +212,27 @@ func (c *Composer) applyLink(cur *qt.QTextCursor, selected, text, href string) {
 	c.edit.SetTextCursor(cur)
 	typing.Link = ""
 	c.edit.SetCurrentCharFormat(spanFormat(typing)) // дальше — без ссылки
+}
+
+var linkDomain = regexp.MustCompile(`^(?:[\pL\pN-]+\.)+\pL[\pL\pN-]*\.?$`)
+
+// looksLikeLink отличает выделенный адрес от подписи. Без схемы
+// нужны признаки адреса: доменное имя, localhost или IP.
+func looksLikeLink(s string) bool {
+	if s == "" || strings.ContainsFunc(s, unicode.IsSpace) {
+		return false
+	}
+	href := linkTarget(s)
+	u, err := url.Parse(href)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "mailto" {
+		return href == s && u.Opaque != ""
+	}
+	host := u.Hostname()
+	return host != "" && (href == s || u.User == nil &&
+		(linkDomain.MatchString(host) || strings.EqualFold(host, "localhost") || net.ParseIP(host) != nil))
 }
 
 // linkTarget — адрес ссылки: без схемы — https:// (или mailto: для почты).

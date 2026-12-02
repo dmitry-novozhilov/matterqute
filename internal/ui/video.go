@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -59,8 +60,8 @@ func (a *Assets) WantVideo(fi *model.FileInfo, done func()) {
 			return
 		}
 		probeVideo(path, func(img *qt.QImage, duration int64, err error) {
-			defer free(img)
 			if a.ctx.Err() != nil {
+				free(img)
 				return // окно закрыто, пока разбирали: в кэш больше не пишем
 			}
 			if err != nil {
@@ -68,32 +69,63 @@ func (a *Assets) WantVideo(fi *model.FileInfo, done func()) {
 				return
 			}
 			thumb := a.c.VideoThumbPath(fi.Id, duration, img.Width(), img.Height())
-			if err := os.MkdirAll(filepath.Dir(thumb), 0o700); err != nil {
-				finish(err)
-				return
-			}
-			if !img.Save(thumb) {
-				finish(fmt.Errorf("save video thumbnail %s: QImage::save failed", thumb))
-				return
-			}
-			finish(nil)
+			// QImage не связан с виджетами. PNG большого кадра сжимается
+			// и пишется в фоне, как и остальные загрузки в кэш.
+			a.jobs.Go(func() {
+				defer free(img)
+				err := saveVideoThumb(a.ctx, thumb, img)
+				a.ui(func() { finish(err) })
+			})
 		})
 	})
 }
 
+func saveVideoThumb(ctx context.Context, path string, img *qt.QImage) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Размер исходного кадра остаётся в имени; для картинки хватит превью
+	// высотой 400 логических пикселей даже при удвоенном разрешении.
+	const maxW, maxH = 1600, previewMaxH * resourceDPR
+	if img.Width() > maxW || img.Height() > maxH {
+		img = img.Scaled3(maxW, maxH, qt.KeepAspectRatio, qt.SmoothTransformation)
+		defer free(img)
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".video-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if !img.Save2(f.Name(), "PNG") {
+		return fmt.Errorf("save video thumbnail %s: QImage::save failed", path)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
 // probeVideo проигрывает ролик без звука до первого кадра: кадр, длительность
-// (мс). Всё — в главном потоке, done зовётся один раз.
+// (мс). done зовётся один раз в главном потоке.
 func probeVideo(path string, done func(img *qt.QImage, duration int64, err error)) {
 	mp := multimedia.NewQMediaPlayer()
 	sink := multimedia.NewQVideoSink2(mp.QObject)
 	mp.SetVideoSink(sink)
 	timeout := qt.NewQTimer2(mp.QObject)
-	finished := false
+	var frames videoReadback
+	ended := false
 	finish := func(img *qt.QImage, err error) {
-		if finished {
+		if frames.stopped {
 			return
 		}
-		finished = true
+		frames.stopped = true
 		duration := mp.Duration()
 		timeout.Stop()
 		mp.Stop()
@@ -101,14 +133,13 @@ func probeVideo(path string, done func(img *qt.QImage, duration int64, err error
 		done(img, duration, err)
 	}
 	sink.OnVideoFrameChanged(func(f *multimedia.QVideoFrame) {
-		if finished || !f.IsValid() {
-			return
-		}
-		if img := f.ToImage(); !img.IsNull() {
-			finish(img, nil)
-		} else {
-			free(img)
-		}
+		frames.read(f, func(img *qt.QImage) {
+			if img != nil {
+				finish(img, nil)
+			} else if ended {
+				finish(nil, errors.New("no readable video frames"))
+			}
+		})
 	})
 	mp.OnErrorOccurred(func(_ multimedia.QMediaPlayer__Error, text string) {
 		finish(nil, errors.New(text))
@@ -118,14 +149,19 @@ func probeVideo(path string, done func(img *qt.QImage, duration int64, err error
 		case multimedia.QMediaPlayer__InvalidMedia:
 			finish(nil, errors.New("not a playable video"))
 		case multimedia.QMediaPlayer__EndOfMedia:
-			finish(nil, errors.New("no video frames"))
+			ended = true
+			if !frames.busy {
+				finish(nil, errors.New("no readable video frames"))
+			}
 		}
 	})
 	timeout.SetSingleShot(true)
 	timeout.OnTimeout(func() { finish(nil, errors.New("no frame in 15 s")) })
 	timeout.Start(15000)
 	mp.SetSource(qt.QUrl_FromLocalFile(path))
-	mp.Play()
+	if !frames.stopped {
+		mp.Play()
+	}
 }
 
 // formatDuration — «0:07», «1:04», «1:02:03».

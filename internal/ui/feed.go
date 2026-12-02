@@ -77,15 +77,16 @@ const (
 // рисует лента поверх (paintUnder): таблица вокруг поста вдвое удорожала
 // раскладку, а вложенные в неё таблицы (вложения, цитаты, код) — ещё больше.
 type postItem struct {
-	post    *model.Post
-	frame   *qt.QTextFrame
-	content *qt.QTextFrame // текст поста
-	html    string         // последняя отрисовка — для тестов и отладки
-	prev    string         // id поста перед ним, с которым он отрисован (заголовок, разделитель дня)
-	avatar  string         // аватар у строки автора: ключ в Feed.avatars; "" — без аватара
-	link    string         // клик по аватару — как по имени автора
-	bg      string         // подсветка строки (переход по ссылке, упоминание меня); "" — нет
-	images  []string       // картинки по требованию (lazyimages.go), на которые ссылается его HTML
+	post        *model.Post
+	frame       *qt.QTextFrame
+	content     *qt.QTextFrame // текст поста
+	html        string         // последняя отрисовка — для тестов и отладки
+	prev        string         // id поста перед ним, с которым он отрисован (заголовок, разделитель дня)
+	avatar      string         // аватар у строки автора: ключ в Feed.avatars; "" — без аватара
+	link        string         // клик по аватару — как по имени автора
+	bg          string         // подсветка строки (переход по ссылке, упоминание меня); "" — нет
+	images      []string       // картинки по требованию (lazyimages.go), на которые ссылается его HTML
+	backdropGap bool           // перед этим постом — стык с другим автором
 }
 
 // postParts — пост для вставки в документ: над текстом, текст, под ним.
@@ -207,6 +208,12 @@ type Feed struct {
 	quick       *quickBar // реакции у поста под курсором
 	marks       []string  // подсвечиваемые слова (результаты поиска)
 	unsubscribe func()
+
+	backdrop         *chatBackground // nil — оформление не применяется к этой ленте
+	backdropOn       bool            // в раскладке есть место для стыков
+	backdropAnchor   *postItem       // опора тайла при подгрузке сверху
+	backdropAnchorID string          // id опоры, пока документ пересобирается
+	backdropShift    int             // сдвиг тайла при смене опоры
 
 	stick          bool // лента у нижнего края: новые посты её прокручивают
 	keepFromBottom int  // после подгрузки старых: сохранить расстояние до низа; -1 — не нужно
@@ -357,6 +364,9 @@ func NewFeed(d FeedDeps) *Feed {
 		if len(f.videos) > 0 || f.quick.post != "" {
 			f.placeTimer.Start(0)
 		}
+		if f.backdropOn && f.shown && !f.editing {
+			f.view.Viewport().Update() // стыки шире правимых блоков текста
+		}
 	})
 	f.spin = newSpinner(f.view.QObject, func(pm *qt.QPixmap) {
 		f.setResource(spinnerSrc, pm)
@@ -381,6 +391,7 @@ func (f *Feed) dispose() {
 	f.disposed = true
 	f.unsubscribe()
 	f.stopMovies()
+	f.stopVideos()
 	f.stopEmojiAnimations()
 	f.quick.hide() // и её подписки на кадры — до stopAnimations окна
 	f.dropPills()
@@ -399,6 +410,7 @@ func (f *Feed) SetMarks(terms []string) {
 
 // restyle — смена темы: цвета в HTML и картинках рисует код, их надо пересоздать.
 func (f *Feed) restyle() {
+	f.syncBackdrop()
 	f.restyleRenderer()
 	f.doc.SetDefaultFont(feedFont())
 	f.setTabs()
@@ -482,6 +494,7 @@ func (f *Feed) clearDoc() {
 	f.stopEmojiAnimations()
 	f.spin.stop()
 	f.items = nil
+	f.backdropAnchor, f.backdropAnchorID, f.backdropShift = nil, "", 0
 	f.pending = nil
 	f.stale = map[string]bool{}
 	f.ready = false
@@ -579,6 +592,9 @@ func (f *Feed) SetPosts(posts []*model.Post, hasMore bool) {
 	for f.shown && len(f.pending) > 0 && (len(f.items) == 0 || f.contentHeight() < want) {
 		f.insertPending()
 	}
+	if f.backdropOn {
+		f.pinToBottom()
+	}
 	f.drainSoon()
 }
 
@@ -595,8 +611,10 @@ func (f *Feed) Rebuild() bool {
 	}
 	posts := append(slices.Clone(f.pending), f.posts()...)
 	saved, hasMore := f.saved, f.hasMore
+	anchor, shift := f.backdropBeforeRebuild()
 	f.SetPosts(posts, hasMore)
 	f.saved, f.ready = saved, true
+	f.backdropAnchorID, f.backdropShift = anchor, shift
 	return true
 }
 
@@ -727,7 +745,7 @@ func (f *Feed) invalidate(match func(p *model.Post) bool) {
 	f.drainSoon()
 }
 
-// paintUnder — под текстом ленты: подсветка строк и аватары у строк автора
+// paintUnder — под текстом ленты: фон, подсветка строк и аватары у строк автора
 // (их нет в документе — см. postItem).
 func (f *Feed) paintUnder() {
 	lo, hi, ok := f.visibleRange()
@@ -738,6 +756,10 @@ func (f *Feed) paintUnder() {
 	p := qt.NewQPainter2(f.view.Viewport().QPaintDevice)
 	defer free(p) // деструктор и заканчивает рисование
 	w := f.view.Viewport().Width()
+	backdrop := f.backdropOn && f.backdrop.enabled()
+	if backdrop {
+		f.paintBackdrop(p, w, f.view.Viewport().Height(), lo, hi)
+	}
 	for _, it := range f.items[lo : hi+1] {
 		if it.content == nil {
 			continue
@@ -745,7 +767,19 @@ func (f *Feed) paintUnder() {
 		f.checkLayout(it)
 		r := f.contentRect(it)
 		if it.bg != "" {
-			p.FillRect5(0, r.Y(), w, r.Height(), qcolor(it.bg))
+			if backdrop {
+				// Сплошная подсветка обрезала изгибы и отделяла «N ответов»
+				// от корня. На цветном фоне отмечаем пост в колонке аватара.
+				color := Pal().MenTx
+				if it.post.Id == f.highlight {
+					color = Pal().Acc
+				}
+				ff := tmp(it.content.FrameFormat())
+				top, bottom := int(ff.TopMargin()), int(ff.BottomMargin())
+				p.FillRect5(8, r.Y()+top, 3, max(0, r.Height()-top-bottom), qcolor(color))
+			} else {
+				p.FillRect5(0, r.Y(), w, r.Height(), qcolor(it.bg))
+			}
 		}
 		if pm := f.avatars[it.avatar]; pm != nil {
 			p.DrawPixmap9(16, r.Y()+int(tmp(it.content.FrameFormat()).TopMargin()), pm)
@@ -936,6 +970,7 @@ func (f *Feed) SetShown(on bool) {
 	}
 	f.programmatic = false
 	f.stick, f.keepFromBottom = f.saved.stick, -1
+	f.syncBackdrop()
 	f.fitImages() // ширина могла смениться, пока лента была скрыта: видимое — сразу
 	f.drainSoon()
 }
@@ -1123,6 +1158,7 @@ func (f *Feed) remove(id string) {
 		return
 	}
 	fr := f.items[i].frame
+	f.moveBackdropAnchor(i)
 	f.items = slices.Delete(f.items, i, i+1) // до удаления фрейма — см. clearDoc
 	c := tmp(qt.NewQTextCursor2(f.doc))
 	c.SetPosition(fr.FirstPosition() - 1)
@@ -1164,7 +1200,11 @@ func (f *Feed) edit(do func()) {
 	f.editing = true
 	stick := f.stick
 	anchor, top := f.topPost()
+	hadBackdrop := f.backdropOn
 	do()
+	if hadBackdrop || f.backdropOn {
+		f.pinToBottom()
+	}
 	f.editing = false
 	f.programmatic = true
 	tmp(f.doc.Size()) // раскладка до конца: дальше нужны настоящие позиции
@@ -1182,6 +1222,9 @@ func (f *Feed) edit(do func()) {
 	}
 	f.programmatic = false
 	f.stick = stick
+	if f.backdropOn {
+		f.view.Viewport().Update()
+	}
 }
 
 // topPost — пост у верхнего края окна и где его верх (px от края окна).
@@ -1482,8 +1525,15 @@ func (f *Feed) write(i int, c *qt.QTextCursor) {
 		}
 	}()
 	it.prev = ""
-	if prev := f.prevPost(i); prev != nil {
+	prev := f.prevPost(i)
+	if prev != nil {
 		it.prev = prev.Id
+	}
+	// Отмечаем смену автора и при выключенном фоне: его можно включить позже.
+	it.backdropGap = prev != nil && chatAuthor(prev) != chatAuthor(it.post)
+	pad := 0
+	if f.backdropOn && it.backdropGap {
+		pad = chatSeamSpace
 	}
 	f.rendering = it.post.Id
 	pp := f.parts(i)
@@ -1501,14 +1551,16 @@ func (f *Feed) write(i int, c *qt.QTextCursor) {
 	// «N ответов» под ним — фрейм на всю ширину и в нём фрейм текста.
 	nested := pp.head != "" || pp.tail != ""
 	if nested {
-		it.frame.SetFrameFormat(frameFormat())
+		ff := frameFormat()
+		ff.SetTopMargin(float64(pad))
+		it.frame.SetFrameFormat(ff)
 		if pp.head != "" {
 			c.InsertHtml(scaleFonts(pp.head))
 		}
 		it.content = c.InsertFrame(contentFormat(pp.top))
 		c.SetBlockFormat(tmp(qt.NewQTextBlockFormat()))
 	} else {
-		it.frame.SetFrameFormat(contentFormat(pp.top))
+		it.frame.SetFrameFormat(contentFormat(pp.top + pad))
 		it.content = it.frame
 	}
 	c.InsertHtml(scaleFonts(pp.body))
@@ -2798,6 +2850,9 @@ func (f *Feed) onResize() {
 		f.pinToBottom()
 		f.placeVideos()
 		f.quick.follow()
+		if f.backdropOn {
+			f.view.Viewport().Update() // ширина меняет контур по всей ленте, не только у края
+		}
 	}
 	if abs(f.view.Viewport().Width()-f.lastWidth) >= 24 {
 		f.refit.Start2()
@@ -2830,26 +2885,32 @@ func abs(x int) int {
 
 // pinToBottom прижимает короткую ленту к низу, как в чатах (заглушку — к
 // середине): верхнее поле документа растягивается на свободное место.
+// Для цветной ленты оставляет место под изгибы у краёв документа.
 func (f *Feed) pinToBottom() {
 	if !f.shown {
 		return // доделает SetShown: раскладка всего документа скрытой ленте ни к чему
 	}
 	root := f.doc.RootFrame()
-	ff := root.FrameFormat()
-	cur := ff.TopMargin()
-	content := f.doc.Size().Height() - cur
-	free := float64(f.view.Viewport().Height()) - content
+	ff := tmp(root.FrameFormat())
+	curTop, curBottom := ff.TopMargin(), ff.BottomMargin()
+	content := tmp(f.doc.Size()).Height() - curTop - curBottom
+	var minTop, bottom float64
+	if f.backdropOn && len(f.items) > 0 {
+		minTop, bottom = chatEdgeSpace, chatEdgeSpace
+	}
+	free := float64(f.view.Viewport().Height()) - content - bottom
 	switch {
 	case f.placeholder:
 		free /= 2
 	case f.d.Search:
 		free = 0 // результаты и списки — сверху, а не прижаты к низу, как чат
 	}
-	want := math.Max(0, free)
-	if math.Abs(want-cur) < 1 {
+	want := max(minTop, free)
+	if math.Abs(want-curTop) < 1 && curBottom == bottom {
 		return
 	}
 	ff.SetTopMargin(want)
+	ff.SetBottomMargin(bottom)
 	root.SetFrameFormat(ff)
 }
 
@@ -2868,17 +2929,18 @@ func (f *Feed) onScroll(v int) {
 
 // onRange — высота содержимого изменилась (добавились посты, пересчитались
 // переносы): держим низ или место, на котором был пользователь.
-func (f *Feed) onRange(_, max int) {
+func (f *Feed) onRange(int, int) {
 	f.pinToBottom()
 	if f.editing || !f.shown {
 		return // прокрутку выставит edit, когда правка закончится
 	}
 	f.programmatic = true
 	defer func() { f.programmatic = false }()
+	end := f.bar.Maximum() // поля документа могли изменить диапазон ещё раз
 	switch {
 	case f.keepFromBottom >= 0:
-		f.bar.SetValue(max - f.keepFromBottom)
+		f.bar.SetValue(end - f.keepFromBottom)
 	case f.stick:
-		f.bar.SetValue(max)
+		f.bar.SetValue(end)
 	}
 }

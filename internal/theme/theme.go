@@ -4,6 +4,7 @@
 package theme
 
 import (
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -27,6 +28,20 @@ type Palette struct {
 	Good, Warn, Dang              string
 	GoodBg, WarnBg, DangBg        string
 	Avatars                       [][2]string // [фон, инициалы]; индекс — hash(username) % len
+	ChatBackground                ChatBackground
+}
+
+// ChatBackground — базовые HSL цветов ленты (S и L в диапазоне 0–255).
+type ChatBackground struct {
+	Hues                  []int
+	Saturation, Lightness int
+}
+
+// Hue — цвет автора по неизменному ID, с небольшой вариацией оттенка внутри
+// каждого семейства пастели. Цвета аватаров не хранятся, они от username.
+func (b ChatBackground) Hue(authorID string) int {
+	h := sha256.Sum256([]byte(authorID))
+	return (b.Hues[int(h[0])%len(b.Hues)] + int(h[1])%13 - 6 + 360) % 360
 }
 
 var Light, Dark Palette
@@ -38,8 +53,9 @@ func init() {
 	}
 	var t struct {
 		Color struct {
-			Light, Dark map[string]string
-			Avatar      struct{ Light, Dark [][2]string }
+			Light, Dark    map[string]string
+			Avatar         struct{ Light, Dark [][2]string }
+			ChatBackground ChatBackground
 		}
 	}
 	if err := json.Unmarshal(data, &t); err != nil {
@@ -47,6 +63,7 @@ func init() {
 	}
 	Light = palette(t.Color.Light, t.Color.Avatar.Light, false)
 	Dark = palette(t.Color.Dark, t.Color.Avatar.Dark, true)
+	Light.ChatBackground = t.Color.ChatBackground
 }
 
 func palette(c map[string]string, avatars [][2]string, dark bool) Palette {

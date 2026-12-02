@@ -52,8 +52,9 @@ type MainWindow struct {
 	blank          *Feed              // пока канал не выбран
 	feedStack      *qt.QStackedWidget // все ленты, на экране — feed
 	feedDeps       FeedDeps
-	buildTimer     *qt.QTimer // порция фоновой отрисовки скрытых лент
-	fitTimer       *qt.QTimer // размер скрытых — когда размер ленты на экране устоится
+	chatBackground *chatBackground // общие настройки цветных полей; задаёт App
+	buildTimer     *qt.QTimer      // порция фоновой отрисовки скрытых лент
+	fitTimer       *qt.QTimer      // размер скрытых — когда размер ленты на экране устоится
 	composer       *Composer
 	threadsPage    *qt.QWidget
 	schedPage      *qt.QWidget // «Отложенные»
@@ -580,14 +581,20 @@ func (m *MainWindow) message(text string) {
 // withUsers догружает недостающие профили и потом вызывает then. then
 // выполняется позже — состояние (открытый канал и т. п.) там надо перепроверять.
 func (m *MainWindow) withUsers(ids []string, then func()) {
-	missing := m.st.MissingUsers(ids)
+	m.withMissingUsers(m.ctx, m.st.MissingUsers(ids), then)
+}
+
+func (m *MainWindow) withMissingUsers(ctx context.Context, missing []string, then func()) {
 	if len(missing) == 0 {
 		then()
 		return
 	}
 	go func() {
-		users, _, err := m.s.Client.GetUsersByIds(m.ctx, missing)
+		users, _, err := m.s.Client.GetUsersByIds(ctx, missing)
 		m.ui(func() {
+			if ctx.Err() == context.Canceled { // тред закрыли или открыли другой
+				return
+			}
 			if err != nil {
 				m.log.Warn("load users", "ids", missing, "err", err)
 			} else {
@@ -643,8 +650,7 @@ func (m *MainWindow) reloadSidebar() {
 					// Ленты загружены в другом режиме (с ответами или без).
 					m.st.DropTimelines()
 					m.resetFeeds()
-					m.thread = nil
-					m.panel.w.SetVisible(false)
+					m.closeThread()
 					if ch := m.st.Channel(m.current); ch != nil {
 						// fillSidebar выделит его заново, и он откроется в новом режиме.
 						m.current, m.initialChannel = "", ch.Id
@@ -1188,13 +1194,13 @@ func (m *MainWindow) OnConnected() {
 		m.outbox.retry.Stop()
 		m.flushOutbox()      // написанное без связи
 		m.away = awayUnknown // новое соединение: что за компьютером, сообщим заново
-		if !m.connectedOnce {
-			m.connectedOnce = true
-			if m.sidebarOK || m.sidebarLoading {
-				return // сайдбар уже грузится из Start
-			}
-			// Start не достучался (окно из снимка, сервер был недоступен) —
-			// всё как после обрыва.
+		first := !m.connectedOnce
+		m.connectedOnce = true
+		if t := m.thread; t != nil && (!first || !t.tl.Loaded) {
+			m.reloadThread(t)
+		}
+		if first && (m.sidebarOK || m.sidebarLoading) {
+			return // сайдбар уже грузится из Start
 		}
 		// События за время обрыва потеряны: загруженные ленты сверяем с
 		// сервером (открытую — первой), остальные — preload после сайдбара.
@@ -1209,13 +1215,6 @@ func (m *MainWindow) OnConnected() {
 		m.reloadSidebar()
 		m.assets.Retry()
 		m.sched.reload()
-		if t := m.thread; t != nil {
-			// Ответы за время обрыва потеряны: тред заново — без подъёма его
-			// окна, сброса панели и перехвата фокуса.
-			nt := &threadView{rootID: t.rootID, channelID: t.channelID, tl: &store.Timeline{}}
-			m.thread = nt
-			m.loadThread(nt, "", false)
-		}
 	})
 }
 
@@ -1227,6 +1226,9 @@ func (m *MainWindow) OnDisconnected(err error, retryIn time.Duration) {
 		m.banner.show(retryIn)
 		m.composer.SetOffline(true)
 		m.panel.composer.SetOffline(true)
+		if t := m.thread; t != nil && !t.started.IsZero() && (t.cancelLoad != nil || t.networkError) {
+			m.panel.showProgress(threadReconnecting, t.started)
+		}
 	})
 }
 

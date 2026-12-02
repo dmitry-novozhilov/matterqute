@@ -15,7 +15,7 @@ var (
 // первая строка кода. Пусто — в сообщении нет текста.
 func PreviewLine(src string, o Options) string {
 	inCode := false
-	for _, l := range strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n") {
+	for _, l := range strings.Split(mattermostWhitespace.Replace(src), "\n") {
 		t := strings.TrimSpace(l)
 		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
 			inCode = !inCode

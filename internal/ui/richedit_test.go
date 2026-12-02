@@ -259,6 +259,50 @@ func TestComposerFormatting(t *testing.T) {
 	})
 }
 
+func TestComposerTypedCodeFence(t *testing.T) {
+	const cmd = "ls tmp/rtb/queue_fail/*/adx_spy*.srl tmp/rtb/queue_fail/dead/adx_spy*.srl"
+	const want = "блин\n```\n" + cmd + "\n```"
+	for _, opener := range []struct {
+		name string
+		mods qt.KeyboardModifier
+	}{
+		{"Enter", qt.NoModifier},
+		{"ShiftEnter", qt.ShiftModifier},
+	} {
+		t.Run(opener.name, func(t *testing.T) {
+			onMain(func() {
+				c := NewComposer()
+				defer c.w.Close()
+				defer c.dispose()
+
+				var sent []string
+				c.OnSend = func(text string, _ []string, _ string, _ *draft) { sent = append(sent, text) }
+				press := func(key qt.Key, mods qt.KeyboardModifier, text string) {
+					ev := qt.NewQKeyEvent3(qt.QEvent__KeyPress, int(key), mods, text)
+					defer ev.Delete()
+					qt.QCoreApplication_SendEvent(c.edit.QObject, ev.QEvent)
+				}
+				typeText := func(s string) {
+					for _, r := range s {
+						press(qt.Key_unknown, qt.NoModifier, string(r))
+					}
+				}
+				typeText("блин")
+				press(qt.Key_Return, qt.ShiftModifier, "\r")
+				typeText("```")
+				press(qt.Key_Return, opener.mods, "\r")
+				typeText(cmd)
+				press(qt.Key_Return, qt.ShiftModifier, "\r")
+				typeText("```")
+				press(qt.Key_Return, qt.NoModifier, "\r")
+				if len(sent) != 1 || sent[0] != want {
+					t.Errorf("sent %q, want exactly one post %q", sent, want)
+				}
+			})
+		})
+	}
+}
+
 // Оформленное в поле уходит на сервер markdown'ом и рисуется в ленте.
 func TestComposerSendsMarkdown(t *testing.T) {
 	_, s := startFake(t, model.CollapsedThreadsAlwaysOn)

@@ -74,18 +74,24 @@ func New(o Options) *Renderer {
 
 var plainRenderer = New(Options{})
 
+// Как препроцессор marked в веб-клиенте: неразрывный пробел перед оградой
+// блока кода считается отступом, а CR и U+2424 — переводами строки.
+// Табы оставляем: в ленте у них настроенная ширина, в том числе в коде.
+var mattermostWhitespace = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u00a0", " ", "\u2424", "\n")
+
 // Render — разметка без ~каналов и кастомных эмодзи, светлая тема.
 func Render(text string) string { return plainRenderer.Render(text) }
 
 // RenderInline — короткий текст в одну строку (заголовок канала): без
 // обёртки-абзаца, переносы строк — пробелами.
 func RenderInline(text string, pal theme.Palette) string {
-	out := New(Options{Palette: pal}).Render(strings.Join(strings.Fields(text), " "))
+	out := New(Options{Palette: pal}).Render(strings.Join(strings.Fields(mattermostWhitespace.Replace(text)), " "))
 	out = strings.TrimPrefix(out, `<p style="margin:0">`)
 	return strings.TrimSuffix(out, "</p>")
 }
 
 func (r *Renderer) Render(text string) string {
+	text = mattermostWhitespace.Replace(text)
 	var buf bytes.Buffer
 	if err := r.md.Convert([]byte(text), &buf); err != nil {
 		// Конвертер не падает на любом входе, но если вдруг — покажем текст как есть.

@@ -35,6 +35,7 @@ func TestRender(t *testing.T) {
 		{"html block is text", "<div>\nhi\n</div>", []string{"&lt;div&gt;<br>hi<br>&lt;/div&gt;"}, []string{"<div>"}},
 		{"code span", "`a <b> & c`", []string{`<span style="font-family:'PT Mono';font-size:13px;background-color:#eeebe6">a &lt;b&gt; &amp; c</span>`}, nil},
 		{"code block", "```\nfunc main() {\n\tx := 1 < 2\n}\n```", []string{"white-space:pre-wrap", "func main() {\n\tx := 1 &lt; 2\n}</p>"}, []string{"<pre>", "<span"}},
+		{"code block after text", "блин\n```\nls tmp/rtb/queue_fail/*/adx_spy*.srl tmp/rtb/queue_fail/dead/adx_spy*.srl\n```", []string{`>блин</p>`, `white-space:pre-wrap`, `>ls tmp/rtb/queue_fail/*/adx_spy*.srl tmp/rtb/queue_fail/dead/adx_spy*.srl</p></td>`}, []string{"<em>"}},
 		// С языком — подсветка (стиль github), пробелы и обычный текст — без своего цвета.
 		{"highlighted code", "```go\nfunc main() {\n\tx := 1 < 2\n}\n```", []string{"white-space:pre-wrap", ">Go</p>",
 			`<span style="color:#cf222e;">func </span><span style="color:#6639ba;">main</span>() {`, `x <span style="color:#0550ae;">:=`, "&lt;"}, []string{"#ffffff", "#1f2328", "<pre>"}},
@@ -86,6 +87,24 @@ func TestRenderPlain(t *testing.T) {
 	got := Render("~town-square :partyparrot: @bob")
 	if !strings.Contains(got, "~town-square :partyparrot: ") || !strings.Contains(got, "mm-user:bob") {
 		t.Errorf("Render plain: %s", got)
+	}
+}
+
+func TestMattermostFenceWhitespace(t *testing.T) {
+	const cmd = "ls tmp/rtb/queue_fail/*/adx_spy*.srl tmp/rtb/queue_fail/dead/adx_spy*.srl"
+	for _, tc := range []struct{ name, opening string }{
+		{"nbsp", "\n\u00a0```"},
+		{"cr", "\r```"},
+		{"newline symbol", "\u2424```"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "Что показывает " + cmd + "\nблин" + tc.opening + "\n" + cmd + "\n```\ns11, s206"
+			got := Render(src)
+			if strings.Count(got, "<em>") != 1 || !strings.Contains(got, ">"+cmd+"</p></td>") ||
+				!strings.Contains(got, "</table>\n<p") || !strings.Contains(got, ">s11, s206</p>") {
+				t.Errorf("want only the fenced command in a code block: %s", got)
+			}
+		})
 	}
 }
 

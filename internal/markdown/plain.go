@@ -18,7 +18,7 @@ var (
 // PlainText — текст сообщения без разметки (для уведомлений): ссылки — своим
 // текстом, код — как есть, :эмодзи: — символом, блоки — с новой строки.
 func PlainText(src string) string {
-	source := []byte(src)
+	source := []byte(mattermostWhitespace.Replace(src))
 	doc := plainRenderer.md.Parser().Parse(text.NewReader(source))
 	var b strings.Builder
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {

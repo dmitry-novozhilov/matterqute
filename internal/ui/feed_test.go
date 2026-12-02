@@ -73,6 +73,36 @@ func makePosts(from, n int) []*model.Post {
 	return out
 }
 
+func TestFeedFencedCodeAfterText(t *testing.T) {
+	onMain(func() {
+		const cmd = "ls tmp/rtb/queue_fail/*/adx_spy*.srl tmp/rtb/queue_fail/dead/adx_spy*.srl"
+		f := NewFeed(FeedDeps{Names: func(id string) string { return id }, Me: &model.User{Id: "me"}})
+		defer f.Widget().Close()
+		f.Widget().Resize(700, 400)
+		f.Widget().Show()
+		posts := makePosts(1, 1)
+		posts[0].Message = "Что показывает " + cmd + "\nблин\n\u00a0```\n" + cmd + "\n```\ns11, s206"
+		f.SetPosts(posts, false)
+		for b := f.doc.FirstBlock(); b.IsValid(); b = b.Next() {
+			if b.Text() != cmd {
+				continue
+			}
+			cur := tmp(qt.NewQTextCursor4(b))
+			if cur.CurrentTable() == nil {
+				t.Error("command rendered outside the code block")
+			}
+			for it := b.Begin(); !it.AtEnd(); it.OperatorPlusPlus() {
+				if tmp(it.Fragment().CharFormat()).FontItalic() {
+					t.Error("command rendered in italics")
+					break
+				}
+			}
+			return
+		}
+		t.Errorf("literal command missing from feed: %q", f.doc.ToPlainText())
+	})
+}
+
 func TestFeedScrolling(t *testing.T) { onMain(func() { testFeedScrolling(t) }) }
 
 func testFeedScrolling(t *testing.T) {

@@ -18,12 +18,18 @@ import (
 // такие, какие дают spanFormat и blockFormat: их и только их понимает readBlocks.
 
 const (
-	propCode      = int(qt.QTextFormat__UserProperty) + 1 // символы: код
-	propQuote     = int(qt.QTextFormat__UserProperty) + 2 // абзац: цитата
-	propCodeBlock = int(qt.QTextFormat__UserProperty) + 3 // абзац: блок кода
-	propListStart = int(qt.QTextFormat__UserProperty) + 4 // абзац: номер первого пункта нумерованного списка в исходном тексте
-	boldWeight    = 600                                   // Plex SemiBold — самый жирный из зашитых
-	quoteIndent   = 14                                    // отступ цитаты: слева от текста — полоса
+	propCode       = int(qt.QTextFormat__UserProperty) + 1 // символы: код
+	propQuote      = int(qt.QTextFormat__UserProperty) + 2 // абзац: цитата
+	propCodeBlock  = int(qt.QTextFormat__UserProperty) + 3 // абзац: блок кода
+	propListStart  = int(qt.QTextFormat__UserProperty) + 4 // абзац: номер первого пункта нумерованного списка в исходном тексте
+	propTypedFence = int(qt.QTextFormat__UserProperty) + 5 // абзац: блок кода с набранными вручную ```
+	boldWeight     = 600                                   // Plex SemiBold — самый жирный из зашитых
+	quoteIndent    = 14                                    // отступ цитаты: слева от текста — полоса
+)
+
+const (
+	fenceOpening = 1 // только что набрали открывающие бэктики
+	fenceBody    = 2 // после Enter на открывающих бэктиках
 )
 
 // readBlocks — документ поля абзацами.
@@ -410,10 +416,22 @@ func (c *Composer) newLine() {
 	cur := tmp(c.edit.TextCursor())
 	b := cur.Block()
 	kind := blockKind(b)
+	bf := tmp(b.BlockFormat())
+	opening := kind == markdown.Code && bf.IntProperty(propTypedFence) == fenceOpening
 	last := !b.Next().IsValid() || blockKind(b.Next()) != markdown.Code
 	switch {
+	case opening && !cur.HasSelection() && b.Text() == "":
+		// Перенос после открывающих ``` отделяет их от кода, а не
+		// добавляет пустую строку кода и не выводит из блока.
+		bf.SetProperty(propTypedFence, tmp(qt.NewQVariant4(fenceBody)))
+		cur.SetBlockFormat(bf)
 	case !cur.HasSelection() && b.Text() == "" && kind != markdown.Para && (kind != markdown.Code || last):
 		c.setBlockKind(cur, markdown.Para)
+	case opening:
+		// Если код начали сразу после ```, как при обычном автоформате,
+		// на новую строку состояние открывающих бэктиков не переносим.
+		bf.ClearProperty(propTypedFence)
+		cur.InsertBlock2(bf, blockCharFormat(kind))
 	default:
 		cur.InsertBlock()
 	}
@@ -512,7 +530,25 @@ func (c *Composer) autoformat(typed string) {
 	}
 	cur := tmp(c.edit.TextCursor())
 	b := cur.Block()
-	if cur.HasSelection() || blockKind(b) == markdown.Code || spanOf(c.edit.CurrentCharFormat()).Code {
+	if cur.HasSelection() {
+		return
+	}
+	kind := blockKind(b)
+	if kind == markdown.Code {
+		// В режиме ручных оград закрывающая строка завершает блок,
+		// но внутри обычного блока тройные бэктики остаются текстом.
+		if typed == "`" && cur.AtBlockEnd() && b.Text() == "```" && tmp(b.BlockFormat()).IntProperty(propTypedFence) == fenceBody {
+			cur.BeginEditBlock()
+			cur.MovePosition2(qt.QTextCursor__StartOfBlock, qt.QTextCursor__KeepAnchor)
+			cur.RemoveSelectedText()
+			c.setBlockKind(cur, markdown.Para)
+			cur.EndEditBlock()
+			c.edit.SetTextCursor(cur)
+			c.syncFormat()
+		}
+		return
+	}
+	if spanOf(c.edit.CurrentCharFormat()).Code {
 		return
 	}
 	text := utf16.Encode([]rune(b.Text()))
@@ -523,23 +559,26 @@ func (c *Composer) autoformat(typed string) {
 	before := string(utf16.Decode(text[:pos]))
 	start := b.Position()
 
-	if kind, ok := blockMarks[before]; ok && blockKind(b) == markdown.Para {
+	if mark, ok := blockMarks[before]; ok && kind == markdown.Para {
 		cur.BeginEditBlock()
 		cur.SetPosition(start)
 		cur.SetPosition2(start+pos, qt.QTextCursor__KeepAnchor)
 		cur.RemoveSelectedText()
-		c.setBlockKind(cur, kind)
+		c.setBlockKind(cur, mark)
 		cur.EndEditBlock()
 		c.edit.SetTextCursor(cur)
 		c.syncFormat()
 		return
 	}
-	if before == "```" && blockKind(b) == markdown.Para {
+	if before == "```" && kind == markdown.Para && cur.AtBlockEnd() {
 		cur.BeginEditBlock()
 		cur.SetPosition(start)
 		cur.SetPosition2(start+pos, qt.QTextCursor__KeepAnchor)
 		cur.RemoveSelectedText()
 		c.setBlockKind(cur, markdown.Code)
+		bf := tmp(cur.BlockFormat())
+		bf.SetProperty(propTypedFence, tmp(qt.NewQVariant4(fenceOpening)))
+		cur.SetBlockFormat(bf)
 		cur.EndEditBlock()
 		c.edit.SetTextCursor(cur)
 		c.syncFormat()

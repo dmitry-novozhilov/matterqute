@@ -8,7 +8,60 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 	"github.com/mattermost/mattermost/server/public/model"
+
+	"matterqute/internal/complete"
 )
+
+func TestThreadDraftAutocompleteKeepsEditorClickable(t *testing.T) {
+	_, s := startFake(t, model.CollapsedThreadsAlwaysOn)
+	onMain(func() {
+		m := NewMainWindow(s, slog.New(slog.NewTextHandler(io.Discard, nil)), "", t.TempDir())
+		defer m.Close()
+		root := openTown(t, m)
+		if root == nil {
+			return
+		}
+		m.openThread(root.Id)
+		if !waitFor(t, "thread loaded", func() bool { return m.thread.tl.Loaded }) {
+			return
+		}
+		qt.QApplication_SetActiveWindow(m.w.Window())
+		m.composer.Focus()
+		c := m.panel.composer
+		c.Suggest = func(_ complete.Token, show func([]Suggestion)) {
+			show([]Suggestion{{Title: "@bob", Insert: "@bob "}})
+		}
+		settle()
+		if !m.composer.edit.HasFocus() {
+			t.Error("channel editor did not get focus")
+			return
+		}
+
+		// Синхронизация черновика меняет текст и высоту поля треда,
+		// пока пользователь работает в поле канала.
+		c.SetDraft(root.Id, "первая строка\nвторая строка\nтретья строка\n@bo")
+		settle()
+		if c.popup != nil && c.popup.visible() {
+			t.Error("suggestions opened over an unfocused thread draft")
+		}
+		viewport := c.edit.Viewport()
+		win := viewport.Window()
+		at := tmp(viewport.MapTo2(win, tmp(qt.NewQPoint2(8, viewport.Height()/2))))
+		if target := win.ChildAtWithQPoint(at); target == nil || target.UnsafePointer() != viewport.UnsafePointer() {
+			t.Error("the thread editor is covered at the click position")
+		}
+
+		c.Focus()
+		if !c.edit.HasFocus() {
+			t.Error("thread editor did not get focus")
+			return
+		}
+		c.edit.InsertPlainText("b")
+		if c.popup == nil || !c.popup.visible() {
+			t.Error("autocomplete did not work after focusing and typing in the thread")
+		}
+	})
+}
 
 // Автодополнение в поле ввода: @ — пользователи (и те, кого знает только
 // сервер), # и ~ — каналы, : — эмодзи; стрелки, Enter, Tab, Esc.

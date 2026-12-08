@@ -975,6 +975,11 @@ func (c *Composer) updateSuggest() {
 		c.hideSuggest()
 		return
 	}
+	// Загрузка черновика тоже меняет текст и курсор, но список над
+	// неактивным полем не нужен: он может перекрыть поле при перераскладке.
+	if !c.edit.HasFocus() {
+		return
+	}
 	key := fmt.Sprintf("%d:%d", tok.Kind, start)
 	if key == c.dismissed {
 		return
@@ -986,8 +991,8 @@ func (c *Composer) updateSuggest() {
 	c.tokGen++
 	gen := c.tokGen
 	c.Suggest(tok, func(items []Suggestion) {
-		if gen != c.tokGen {
-			return // уже набрали другое
+		if gen != c.tokGen || !c.edit.HasFocus() {
+			return // уже набрали другое или ушли из поля
 		}
 		c.suggestPopup().show(items, c.frame.QWidget)
 	})

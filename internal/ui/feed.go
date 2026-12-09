@@ -308,7 +308,7 @@ func NewFeed(d FeedDeps) *Feed {
 	f.view.OnMouseMoveEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
 		super(e)
 		if e.Buttons() == qt.NoButton {
-			f.quick.hover(e.Pos())
+			f.quick.hover(e.Pos(), false)
 			f.hoverAvatar(e.Pos())
 		} else {
 			f.quick.hide() // выделяют текст
@@ -1447,16 +1447,20 @@ const highlightFor = 4000
 // ближайшую позицию — конец предыдущего.
 func (f *Feed) postAtY(y int) *postItem {
 	tmp(f.doc.Size()) // раскладка ленивая: без этого место фрейма бывает старым
-	lay := f.doc.DocumentLayout()
 	dy := float64(y + f.bar.Value())
-	i := sort.Search(len(f.items), func(i int) bool {
-		r := tmp(lay.FrameBoundingRect(f.items[i].frame))
-		return r.Y()+r.Height() > dy
-	})
-	if i < len(f.items) && tmp(lay.FrameBoundingRect(f.items[i].frame)).Y() <= dy {
+	i := f.firstPostBelow(dy)
+	if i < len(f.items) && tmp(f.doc.DocumentLayout().FrameBoundingRect(f.items[i].frame)).Y() <= dy {
 		return f.items[i]
 	}
 	return nil
+}
+
+// firstPostBelow — первый пост, низ которого ниже y (в координатах документа).
+func (f *Feed) firstPostBelow(y float64) int {
+	lay := f.doc.DocumentLayout()
+	return sort.Search(len(f.items), func(i int) bool {
+		return tmp(lay.FrameBoundingRect(f.items[i].frame)).Bottom() > y
+	})
 }
 
 // itemAt — пост, в чьём фрейме позиция документа pos.

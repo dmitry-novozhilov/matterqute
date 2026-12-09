@@ -122,6 +122,82 @@ func TestQuickReactions(t *testing.T) {
 	})
 }
 
+func TestQuickReactionsLeaveLinksClickable(t *testing.T) {
+	for _, search := range []bool{true, false} {
+		name := "link in preceding post"
+		if search {
+			name = "jump link in search"
+		}
+		t.Run(name, func(t *testing.T) {
+			onMain(func() {
+				const url = "https://example.com/"
+				f := NewFeed(FeedDeps{
+					Me: &model.User{Id: "me"}, Search: search, Thread: !search,
+					Names:          func(id string) string { return id },
+					QuickReactions: func() []string { return quickReactions(nil) },
+				})
+				defer f.Widget().Close()
+				defer f.dispose()
+				f.Widget().Resize(500, 300)
+				f.Widget().Show()
+
+				posts := makePosts(1, 3)
+				posts[0].ChannelId = "channel"
+				i, link := 0, permalinkLink+posts[0].ChannelId+":"+posts[0].Id
+				if !search {
+					posts[1].Message = "[Длинная ссылка в предыдущем сообщении](" + url + ")"
+					i, link = 2, url
+				}
+				f.SetPosts(posts, false)
+				settle()
+				hoverPost(f, i)
+				q := f.quick
+				if !q.w.IsVisible() || q.post != posts[i].Id {
+					t.Errorf("quick reactions not shown for %s", posts[i].Id)
+					return
+				}
+
+				// Ищем точку ссылки там, где была бы панель без проверки.
+				vp := f.view.Viewport()
+				size := tmp(q.w.SizeHint())
+				x, y := vp.Width()-size.Width()-feedPadRight, max(0, f.postTop(i)-size.Height()/2)
+				at := tmp(qt.NewQPoint())
+			find:
+				for dy := range size.Height() {
+					for dx := range size.Width() {
+						at.SetX(x + dx)
+						at.SetY(y + dy)
+						if f.view.AnchorAt(at) == link {
+							break find
+						}
+					}
+				}
+				if f.view.AnchorAt(at) != link {
+					t.Errorf("fixture: link %q not under the default panel position (%d, %d)", link, x, y)
+					return
+				}
+
+				clicked := ""
+				f.OnLink = func(url string) { clicked = url }
+				f.OnPermalink = func(channel, post string) { clicked = permalinkLink + channel + ":" + post }
+				target := qt.QApplication_WidgetAt(tmp(vp.MapToGlobalWithQPoint(at)))
+				if target == nil || target.UnsafePointer() != vp.UnsafePointer() {
+					t.Errorf("reaction bar intercepts clicks on %q at (%d, %d)", link, at.X(), at.Y())
+					return
+				}
+				pt := tmp(qt.NewQPointF3(float64(at.X()), float64(at.Y())))
+				press := tmp(qt.NewQMouseEvent(qt.QEvent__MouseButtonPress, pt, qt.LeftButton, qt.LeftButton, qt.NoModifier))
+				release := tmp(qt.NewQMouseEvent(qt.QEvent__MouseButtonRelease, pt, qt.LeftButton, qt.NoButton, qt.NoModifier))
+				qt.QCoreApplication_SendEvent(target.QObject, press.QEvent)
+				qt.QCoreApplication_SendEvent(target.QObject, release.QEvent)
+				if clicked != link {
+					t.Errorf("clicked %q, want %q", clicked, link)
+				}
+			})
+		})
+	}
+}
+
 func TestQuickReactionsList(t *testing.T) {
 	// Недавних нет — быстрые по умолчанию; мало — добавляются быстрые; много — первые 10.
 	if got := quickReactions(nil); !slices.Equal(got, emoji.Quick[:quickReactCount]) {

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"slices"
 
 	qt "github.com/mappu/miqt/qt6"
@@ -28,7 +29,7 @@ type quickBar struct {
 	btns  []*qt.QToolButton
 	names []string
 	more  *qt.QToolButton
-	post  string            // id поста, у которого показана; пусто — спрятана
+	post  string            // id поста под курсором; пусто — цели нет
 	anims map[string]func() // подписки на кадры анимированных эмодзи, пока панель видна
 }
 
@@ -85,7 +86,7 @@ func (q *quickBar) refresh() {
 		q.setIcon(b, q.names[i])
 	}
 	if q.post != "" {
-		q.place()
+		q.place(true)
 	}
 }
 
@@ -136,34 +137,36 @@ func (q *quickBar) wants(p *model.Post) bool {
 }
 
 // hover — курсор в точке pos viewport: панель у поста под ним или прочь.
-func (q *quickBar) hover(pos *qt.QPoint) {
+// После прокрутки или правки (follow) место нужно проверить даже у того же поста.
+func (q *quickBar) hover(pos *qt.QPoint, reposition bool) {
 	it := q.f.postAtY(pos.Y())
 	if it == nil || !q.wants(it.post) {
 		q.hide()
 		return
 	}
+	reposition = reposition || q.post != it.post.Id
 	q.post = it.post.Id
-	q.place()
+	q.place(reposition)
 }
 
 // follow — лента прокрутилась или изменилась: панель — у поста, который
 // теперь под курсором; курсор ушёл из ленты — прочь.
 func (q *quickBar) follow() {
-	if q.post == "" {
+	if q.post == "" || q.f.editing {
 		return
 	}
 	vp := q.f.view.Viewport()
-	pos := vp.MapFromGlobalWithQPoint(qt.QCursor_Pos())
-	if !vp.Rect().ContainsWithQPoint(pos) {
+	pos := tmp(vp.MapFromGlobalWithQPoint(tmp(qt.QCursor_Pos())))
+	if !tmp(vp.Rect()).ContainsWithQPoint(pos) {
 		q.hide()
 		return
 	}
-	q.hover(pos)
+	q.hover(pos, true)
 }
 
-// place — над правым верхним углом поста, наполовину на его верхней границе;
-// в пределах ленты. Своя реакция — отмечена.
-func (q *quickBar) place() {
+// place — у правого верхнего угла поста, в пределах ленты и не поверх ссылок.
+// Своя реакция — отмечена.
+func (q *quickBar) place(reposition bool) {
 	i := q.f.index(q.post)
 	if i < 0 || !q.wants(q.f.items[i].post) {
 		q.hide()
@@ -174,21 +177,133 @@ func (q *quickBar) place() {
 	if q.f.d.QuickReactions != nil {
 		names = q.f.d.QuickReactions()
 	}
+	resized := len(names) != len(q.names)
 	q.setNames(names)
 	for j, b := range q.btns {
 		b.SetChecked(HasReaction(p, q.f.d.Me.Id, q.names[j]))
 	}
-	size := q.w.SizeHint()
+	if !reposition && !resized {
+		if q.w.IsVisible() {
+			q.animate()
+		}
+		return
+	}
+	size := tmp(q.w.SizeHint())
 	vp := q.f.view.Viewport()
-	y := min(max(0, q.f.postTop(i)-size.Height()/2), vp.Height()-size.Height())
-	q.w.Move(max(0, vp.Width()-size.Width()-feedPadRight), y)
+	x, h := max(0, vp.Width()-size.Width()-feedPadRight), size.Height()
+	ymax := vp.Height() - h
+	if ymax < 0 {
+		q.conceal()
+		return
+	}
+	y := min(max(0, q.f.postTop(i)-h/2), ymax)
+	y, ok := q.f.quickBarY(x, y, size.Width(), h, ymax)
+	if !ok {
+		// Тесно — реакции остаются в контекстном меню. Цель помним: после
+		// прокрутки или изменения размера может появиться свободное место.
+		q.conceal()
+		return
+	}
+	q.w.Move(x, y)
 	q.w.Raise()
 	q.w.Show()
 	q.animate()
 }
 
+// quickBarY — ближайшее место в пределах высоты панели от обычной позиции.
+// При пересечении пробуем края строки со ссылкой, не двигаясь по пикселю.
+func (f *Feed) quickBarY(x, y, w, h, ymax int) (int, bool) {
+	top, bottom, hit := f.coveredLink(x, y, w, h)
+	if !hit {
+		return y, true
+	}
+	lo, hi := max(0, y-h), min(ymax, y+h)
+	up, down := top-h, bottom
+	for up >= lo || down <= hi {
+		if down > hi || up >= lo && y-up < down-y {
+			top, _, hit := f.coveredLink(x, up, w, h)
+			if !hit {
+				return up, true
+			}
+			up = top - h
+		} else {
+			_, bottom, hit := f.coveredLink(x, down, w, h)
+			if !hit {
+				return down, true
+			}
+			down = bottom
+		}
+	}
+	return 0, false
+}
+
+// coveredLink — верх и низ строки со ссылкой под панелью. Проверяем и
+// соседние посты: панель частично лежит над предыдущим, а у верхнего края
+// ленты сдвигается вниз. Заголовки поиска — тоже блоки документа, в таблице.
+func (f *Feed) coveredLink(x, y, w, h int) (top, bottom int, hit bool) {
+	scroll := f.bar.Value()
+	area := tmp(qt.NewQRectF4(float64(x), float64(y+scroll), float64(w), float64(h)))
+	lay := f.doc.DocumentLayout()
+	for i := f.firstPostBelow(area.Top()); i < len(f.items); i++ {
+		fr := f.items[i].frame
+		if tmp(lay.FrameBoundingRect(fr)).Top() >= area.Bottom() {
+			break
+		}
+		end := fr.LastPosition()
+		for b := tmp(f.doc.FindBlock(fr.FirstPosition())); b.IsValid() && b.Position() <= end; b = tmp(b.Next()) {
+			r := tmp(lay.BlockBoundingRect(b))
+			if r.Bottom() <= area.Top() || r.Top() >= area.Bottom() {
+				continue
+			}
+			if line := linkLineIntersects(b, r, area); line != nil {
+				return int(math.Floor(line.Top())) - scroll, int(math.Ceil(line.Bottom())) - scroll, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// linkLineIntersects — ищем символ по x так же, как Qt ищет ссылку под мышью.
+// По концам ссылки диапазон x не вычислить надёжно: двунаправленный текст
+// может разнести части одной ссылки по разным местам строки.
+func linkLineIntersects(b *qt.QTextBlock, bounds, area *qt.QRectF) *qt.QRectF {
+	layout, pos := b.Layout(), b.Position()
+	for it := tmp(b.Begin()); !it.AtEnd(); it.OperatorPlusPlus() {
+		fragment := tmp(it.Fragment())
+		if tmp(fragment.CharFormat()).AnchorHref() == "" {
+			continue
+		}
+		start := fragment.Position() - pos
+		end := start + fragment.Length()
+		for line := tmp(layout.LineForTextPosition(start)); line.IsValid() && line.TextStart() < end; line = tmp(layout.LineAt(line.LineNumber() + 1)) {
+			text := tmp(line.NaturalTextRect())
+			text.Translate(bounds.X(), bounds.Y())
+			if text.Top() >= area.Bottom() {
+				break
+			}
+			if !text.Intersects(area) {
+				continue
+			}
+			if area.Left() <= text.Left() && area.Right() >= text.Right() {
+				return text
+			}
+			for x := math.Ceil(max(area.Left(), text.Left())); x < area.Right() && x <= text.Right(); x++ {
+				at := line.XToCursor2(x-bounds.X(), qt.QTextLine__CursorOnCharacter)
+				if at >= start && at < end {
+					return text
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (q *quickBar) hide() {
 	q.post = ""
+	q.conceal()
+}
+
+func (q *quickBar) conceal() {
 	q.w.Hide()
 	q.stopAnims()
 }

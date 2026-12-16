@@ -440,6 +440,7 @@ func NewMainWindow(s *mm.Session, log *slog.Logger, initialChannel, cacheDir str
 
 	m.unsubscribe = OnThemeChanged(m.restyle)
 	m.restyle()
+	m.watchComposerFocus()
 	return m
 }
 

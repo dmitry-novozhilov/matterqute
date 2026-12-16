@@ -70,8 +70,10 @@ exit 0
 | `internal/desktop` | ярлык `matterqute.desktop` и иконки в `$XDG_DATA_HOME` (`--install`/`--uninstall`), обработчик ссылок `mattermost://` | нет |
 | `internal/instance` | одно приложение на сессию: второй запуск отдаёт ссылку первому по DBus (`io.github.matterqute`) и выходит | нет |
 | `internal/mmfake` | фейковый сервер для разработки и тестов | нет |
+| `internal/mattermcp` | инструменты MCP для чтения и поиска через REST API, один аккаунт на процесс | нет |
 | `docs/help` | справка для пользователя: статьи markdown (видны и в репозитории), встроены в бинарник для меню «Справка» | нет |
 | `cmd/matterqute` | точка входа | да |
+| `cmd/matterqute-mcp` | локальный MCP через stdio; токен из окружения или хранилища Matterqute | нет |
 | `cmd/mmfake` | запуск `mmfake` на порту | нет |
 
 ### Статус

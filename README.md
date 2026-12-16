@@ -52,6 +52,31 @@ go build ./cmd/matterqute   # the first build takes about 10 minutes: the Qt bin
 
 The fonts (IBM Plex Sans, PT Mono, Noto Color Emoji) are embedded in the binary, no need to install them.
 
+## MCP for OpenCode
+
+`matterqute-mcp` is a separate, read-only MCP server over stdio. It uses the Mattermost REST API to list teams and channels and to read and search messages and threads, including private channels the account can access. It does not need Qt, the Mattermost Agents plugin, or an Enterprise license.
+
+```sh
+make install-mcp
+```
+
+This installs the binary in `~/.local/bin` by default. To install elsewhere, run `make install-mcp GOBIN=/absolute/path`.
+
+In `~/.config/opencode/opencode.jsonc` (OpenCode V2), add this entry under `mcp.servers`. Replace the executable path and server URL with your own:
+
+```jsonc
+"mattermost": {
+  "type": "local",
+  "command": ["/home/me/.local/bin/matterqute-mcp", "--server", "https://chat.example.com"]
+}
+```
+
+If OpenCode runs under the same user and can access the desktop session, sign in to that server in Matterqute first; the MCP server uses the saved session from the system keyring or Matterqute's token file. On a headless host, you can instead supply a Mattermost access token with `"environment": {"MATTERQUTE_MCP_TOKEN": "{env:MATTERQUTE_MCP_TOKEN}"}`. The variable must be available to the OpenCode service. Keep the token out of the config and use an account that can access only the channels you want to expose. Plain HTTP is supported only on loopback for local testing.
+
+Open `/mcps` to check the connection, then ask OpenCode which Mattermost account it sees. A connected MCP status alone does not verify the token; the first tool call checks it against Mattermost.
+
+See the [MCP guide](docs/mcp.md) (in Russian) for Docker setup with a token file and the tool list.
+
 ## Development
 
 ```sh

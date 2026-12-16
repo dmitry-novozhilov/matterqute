@@ -1,4 +1,5 @@
 # make build — бинарь ./matterqute с версией из git describe (в «О программе»).
+# make install-mcp — установить matterqute-mcp в ~/.local/bin (или GOBIN).
 # make release — следующий тег vX.Y.Z и push ветки с тегом: GitHub Actions
 # соберёт сборки и создаст релиз (.github/workflows/release.yml, заметки —
 # из заголовков коммитов). По умолчанию растёт патч; BUMP=minor или
@@ -10,6 +11,7 @@
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null)
 LDFLAGS := -X matterqute/internal/ui.Version=$(VERSION)
+GOBIN ?= $(HOME)/.local/bin
 
 BUMP ?= patch
 LAST := $(or $(shell git tag --list 'v*' --sort=-v:refname | head -n 1),v0.0.0)
@@ -22,10 +24,13 @@ TAG := $(shell echo '$(LAST)' | awk -F. -v b='$(BUMP)' '{ sub(/^v/, "", $$1); \
 	printf "v%d.%d.%d", $$1, $$2, $$3 }')
 endif
 
-.PHONY: build test release rerelease check-tree
+.PHONY: build install-mcp test release rerelease check-tree
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o matterqute ./cmd/matterqute
+
+install-mcp:
+	GOBIN="$(GOBIN)" go install ./cmd/matterqute-mcp
 
 test:
 	go test ./...

@@ -52,6 +52,31 @@ go build ./cmd/matterqute   # первая сборка — около 10 мин
 
 Шрифты (IBM Plex Sans, PT Mono, Noto Color Emoji) вшиты в бинарник, ставить их не нужно.
 
+## MCP для OpenCode
+
+`matterqute-mcp` — отдельный MCP-сервер для чтения через stdio. Через REST API Mattermost он показывает команды и каналы, читает и ищет сообщения и треды, в том числе в приватных каналах, доступных аккаунту. Qt, плагин Mattermost Agents и лицензия Enterprise не нужны.
+
+```sh
+make install-mcp
+```
+
+По умолчанию бинарник устанавливается в `~/.local/bin`. Для другого каталога: `make install-mcp GOBIN=/абсолютный/путь`.
+
+В `~/.config/opencode/opencode.jsonc` (OpenCode V2) добавь запись в `mcp.servers`. Подставь свой путь к бинарнику и адрес сервера:
+
+```jsonc
+"mattermost": {
+  "type": "local",
+  "command": ["/home/me/.local/bin/matterqute-mcp", "--server", "https://chat.example.com"]
+}
+```
+
+Если OpenCode работает под тем же пользователем и имеет доступ к десктопной сессии, сначала войди на этот сервер в Matterqute: MCP возьмёт сессию из системного keyring или файла токенов Matterqute. На сервере без десктопной сессии можно передать токен доступа Mattermost через `"environment": {"MATTERQUTE_MCP_TOKEN": "{env:MATTERQUTE_MCP_TOKEN}"}`. Переменная должна быть доступна сервису OpenCode. Не записывай токен в конфиг и используй аккаунт с доступом только к нужным каналам. HTTP без TLS разрешён только на loopback для локальных тестов.
+
+Проверь подключение через `/mcps`, затем спроси OpenCode, какой аккаунт Mattermost он видит. Статус подключения MCP сам по себе не проверяет токен: первый вызов инструмента проверит его на стороне Mattermost.
+
+В [руководстве по MCP](docs/mcp.md) — настройка в Docker с файлом токена и список инструментов.
+
 ## Разработка
 
 ```sh

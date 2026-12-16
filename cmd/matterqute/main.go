@@ -1,11 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -76,6 +76,19 @@ func main() {
 
 	if install {
 		os.Exit(installDesktop(os.Args[1] == "--install", log))
+	}
+
+	if runtime.GOOS == "linux" && os.Getenv("MATTERQUTE_SCREENSHOT") == "" {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			data, err := desktop.DataDir()
+			if err != nil {
+				log.Warn("check mattermost:// handler", "err", err)
+				return
+			}
+			desktop.EnsureScheme(ctx, data, log)
+		}()
 	}
 
 	dir, err := config.Dir()
@@ -196,26 +209,13 @@ func linkArg(args []string) string {
 	return ""
 }
 
-// registerScheme — ссылки mattermost:// из браузера открывает это приложение:
-// база ярлыков и обработчик по умолчанию (xdg-mime). Нет утилит — сказать,
-// ярлык всё равно работает.
+// registerScheme — применить ассоциацию при --install и показать результат.
 func registerScheme(dataDir string, log *slog.Logger) {
-	// xdg-mime молча ничего не пишет, если каталога настроек ещё нет.
-	if dir, err := os.UserConfigDir(); err == nil {
-		os.MkdirAll(dir, 0o755)
-	}
-	for _, c := range desktop.SchemeCommands(dataDir) {
-		if _, err := exec.LookPath(c[0]); err != nil {
-			fmt.Printf("Нет %s — пропускаю\n", c[0])
-			continue
-		}
-		if out, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
-			log.Warn("register mattermost:// links", "command", strings.Join(c, " "), "err", err, "output", strings.TrimSpace(string(out)))
-		}
-	}
-	// Что вышло: кто теперь открывает ссылки. Не мы — сказать, где искать.
-	out, err := exec.Command(desktop.SchemeQuery[0], desktop.SchemeQuery[1:]...).Output()
-	switch handler := strings.TrimSpace(string(out)); {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	desktop.RegisterScheme(ctx, dataDir, log)
+	handler, err := desktop.SchemeHandler(ctx)
+	switch {
 	case err != nil:
 		fmt.Println("Не удалось проверить, кто открывает ссылки mattermost://:", err)
 	case handler == desktop.ID:

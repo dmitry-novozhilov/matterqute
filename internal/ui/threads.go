@@ -141,6 +141,7 @@ func (m *MainWindow) openThreadAt(rootID, focus string) {
 	m.updateFollowButton()
 	m.updateThreadWindowTitle()
 	m.panel.feed.Reset("")
+	m.panel.feed.SetLinkTarget("")
 	m.panel.feed.OnRetry = nil
 	m.panel.composer.SetEnabled(false)
 	m.panel.composer.SwitchTo(rootID)
@@ -291,6 +292,7 @@ func (m *MainWindow) closeThread() {
 	}
 	m.thread = nil
 	m.panel.w.SetVisible(false)
+	m.panel.feed.SetLinkTarget("")
 	m.panel.hideProgress()
 	m.panel.feed.OnRetry = nil
 	m.updateScheduledNotes()

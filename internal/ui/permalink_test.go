@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/mappu/miqt/qt6"
@@ -145,6 +146,43 @@ func TestOpenLinkFromBrowser(t *testing.T) {
 
 		a.OpenLink("mattermost://"+host(srv.URL)+"/ops/pl/"+p.Id, "token-123")
 		if !waitFor(t, "post from the browser link", func() bool { return m.current == alerts.Id && m.feed.highlight == p.Id }) {
+			return
+		}
+		hasLabel := func(f *Feed, id string) bool {
+			i := f.index(id)
+			return i >= 0 && strings.Contains(f.items[i].html, "Сообщение по ссылке")
+		}
+		channelFeed := m.feed
+		channelFeed.unhighlight.Start(1)
+		if !waitFor(t, "flash expired", func() bool { return channelFeed.highlight == "" }) {
+			return
+		}
+		if !hasLabel(channelFeed, p.Id) {
+			t.Errorf("link label disappeared from post %s after the flash", p.Id)
+		}
+
+		reply := f.Post(&model.Post{ChannelId: alerts.Id, RootId: p.Id, UserId: f.UserID("bob"), Message: "ответ в треде"})
+		base := "mattermost://" + host(srv.URL)
+		a.OpenLink(base+"/login?redirect_to="+url.QueryEscape("/ops/pl/"+reply.Id), "")
+		if !waitFor(t, "reply behind the web login redirect", func() bool {
+			return m.thread != nil && m.thread.rootID == p.Id && m.panel.feed.highlight == reply.Id
+		}) {
+			return
+		}
+		if !hasLabel(m.panel.feed, reply.Id) || hasLabel(m.panel.feed, p.Id) || hasLabel(channelFeed, p.Id) {
+			t.Errorf("only reply %s, not root %s, should have the link label", reply.Id, p.Id)
+		}
+
+		m.selectChannel(channelByName(m, "dev", "backend").Id)
+		if hasLabel(m.panel.feed, reply.Id) {
+			t.Errorf("link label for %s remained after changing channels", reply.Id)
+		}
+		m.closeThread()
+		a.OpenLink(base+"/ops/threads/"+p.Id, "")
+		if !waitFor(t, "explicit thread link opens the root in the thread panel", func() bool {
+			return m.current == alerts.Id && m.thread != nil && m.thread.rootID == p.Id &&
+				m.panel.feed.highlight == p.Id
+		}) {
 			return
 		}
 

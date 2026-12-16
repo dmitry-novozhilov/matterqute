@@ -81,16 +81,18 @@ func (m *MainWindow) ownPath(link string) (string, bool) {
 func (m *MainWindow) openServerPath(path string) bool {
 	switch {
 	case channelPathRe.MatchString(path):
+		m.clearLinkTarget()
 		g := channelPathRe.FindStringSubmatch(path)
 		name, _ := url.PathUnescape(g[2])
 		m.openChannelByName(g[1], name)
 	case messagesPathRe.MatchString(path):
+		m.clearLinkTarget()
 		name, _ := url.PathUnescape(messagesPathRe.FindStringSubmatch(path)[2])
 		m.openDMByName(name)
 	case permalinkPathRe.MatchString(path):
 		m.openPermalink("", permalinkPathRe.FindStringSubmatch(path)[2])
 	case threadPathRe.MatchString(path):
-		m.openPermalink("", threadPathRe.FindStringSubmatch(path)[2])
+		m.openPostLink("", threadPathRe.FindStringSubmatch(path)[2], true)
 	default:
 		return false
 	}
@@ -181,8 +183,13 @@ func (m *MainWindow) openDMByName(username string) {
 
 // openPermalink — к сообщению postID (channelID — его канал, если известен).
 func (m *MainWindow) openPermalink(channelID, postID string) {
+	m.openPostLink(channelID, postID, false)
+}
+
+// Ссылка /threads открывает панель даже для ссылки на корень треда.
+func (m *MainWindow) openPostLink(channelID, postID string, asThread bool) {
 	if p := m.knownPost(channelID, postID); p != nil {
-		m.goToPost(p)
+		m.goToPost(p, asThread)
 		return
 	}
 	go func() {
@@ -195,7 +202,7 @@ func (m *MainWindow) openPermalink(channelID, postID string) {
 				m.message("Сообщение недоступно: удалено или в канале, где вас нет")
 				return
 			}
-			m.goToPost(p)
+			m.goToPost(p, asThread)
 		})
 	}()
 }
@@ -215,24 +222,37 @@ func (m *MainWindow) knownPost(channelID, postID string) *model.Post {
 
 // goToPost — канал сообщения p, прокрутка к нему и подсветка; ответ в треде
 // — ещё и в панели треда (при CRT в ленте канала — его корень).
-func (m *MainWindow) goToPost(p *model.Post) {
+func (m *MainWindow) goToPost(p *model.Post, asThread bool) {
 	if m.items[p.ChannelId] == nil {
-		m.withArchived(p.ChannelId, func() { m.goToPost(p) }) // в архиве — только читать
+		m.withArchived(p.ChannelId, func() { m.goToPost(p, asThread) }) // в архиве — только читать
 		return
 	}
+	m.clearLinkTarget()
 	inChannel := p.Id
 	if p.RootId != "" {
 		m.openThreadAt(p.RootId, p.Id)
 		if m.st.CRT() {
 			inChannel = p.RootId
 		}
+	} else if asThread {
+		m.openThreadAt(p.Id, p.Id)
+	} else {
+		m.feedFor(p.ChannelId).SetLinkTarget(p.Id)
 	}
 	if m.current != p.ChannelId {
 		m.scrollTo = inChannel // покажет showTimeline — сразу или после загрузки
 		m.selectChannel(p.ChannelId)
-		return
+	} else {
+		m.reveal(inChannel)
 	}
-	m.reveal(inChannel)
+	if p.RootId != "" || asThread {
+		m.panel.feed.SetLinkTarget(p.Id)
+	}
+}
+
+func (m *MainWindow) clearLinkTarget() {
+	m.feed.SetLinkTarget("")
+	m.panel.feed.SetLinkTarget("")
 }
 
 // reveal — пост id в открытом канале: прокрутка и подсветка; нет в

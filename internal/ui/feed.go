@@ -205,6 +205,7 @@ type Feed struct {
 	placeTimer  *qt.QTimer              // поставить ролики и панель реакций на места после правок документа
 	highlight   string                  // id поста, к которому перешли по ссылке: подсвечен
 	unhighlight *qt.QTimer
+	linkTarget  string    // id сообщения, на которое указывала ссылка
 	quick       *quickBar // реакции у поста под курсором
 	marks       []string  // подсвечиваемые слова (результаты поиска)
 	unsubscribe func()
@@ -1304,6 +1305,28 @@ func (f *Feed) Highlight(id string) {
 	f.unhighlight.Start(highlightFor)
 }
 
+// SetLinkTarget отмечает точную цель ссылки до следующего перехода. Если
+// пост ещё не загружен или не отрисован, метка появится вместе с ним.
+func (f *Feed) SetLinkTarget(id string) {
+	prev := f.linkTarget
+	if prev == id {
+		return
+	}
+	f.linkTarget = id
+	oldIndex, newIndex := f.index(prev), f.index(id)
+	if oldIndex < 0 && newIndex < 0 {
+		return
+	}
+	f.edit(func() {
+		if oldIndex >= 0 {
+			f.render(oldIndex)
+		}
+		if newIndex >= 0 {
+			f.render(newIndex)
+		}
+	})
+}
+
 // refreshLater — что звать, когда догрузится картинка или эмодзи: перерисовать
 // пост, который сейчас рисуется (вне отрисовки поста — всю ленту).
 func (f *Feed) refreshLater() func() {
@@ -1700,6 +1723,9 @@ func (f *Feed) parts(i int) postParts {
 	}
 	if p.Id == f.newMarker {
 		b.WriteString(f.separatorHTML("Новые сообщения", pal.Dang, pal.Dang, true))
+	}
+	if p.Id == f.linkTarget {
+		b.WriteString(f.separatorHTML("Сообщение по ссылке", pal.Acc, pal.Acc, false))
 	}
 
 	pp.head = b.String()

@@ -343,6 +343,25 @@ func (a *App) openLink(link string) {
 		a.shell.ShowMessage("Сервер " + u.Host + " не добавлен: войдите, и ссылку можно будет открыть")
 		return
 	}
+	if u.Scheme == "mattermost" && (path == "/login" || path == "/login/") {
+		// Веб-клиент мог отправить незалогиненного пользователя на /login
+		// ещё до показа «Открыть в приложении». У нас своя сессия.
+		target := desktopLoginTarget(u)
+		if target != nil {
+			target.Host = u.Host
+			target.Scheme = u.Scheme
+			if dest, destPath := a.serverOf(target); dest == sv && destPath != "/login" && destPath != "/login/" {
+				a.openServerLink(sv, destPath)
+				return
+			}
+		}
+		a.shell.ShowMessage("В ссылке " + u.Host + path + " нет адреса сообщения или канала. Откройте исходную ссылку.")
+		return
+	}
+	a.openServerLink(sv, path)
+}
+
+func (a *App) openServerLink(sv *server, path string) {
 	a.activate(sv)
 	if sv.main != nil {
 		sv.main.OpenPath(path)

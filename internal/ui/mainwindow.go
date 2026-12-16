@@ -776,6 +776,7 @@ func channelPrefix(ch *model.Channel) string {
 // Канал и лента
 
 func (m *MainWindow) openChannel(id string) {
+	m.clearLinkTarget()
 	if id == threadsID {
 		m.showThreads()
 		return

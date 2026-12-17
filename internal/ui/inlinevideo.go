@@ -62,6 +62,7 @@ func (f *Feed) playInline(fi *model.FileInfo) {
 func newInlineVideo(f *Feed, fi *model.FileInfo) *inlineVideo {
 	v := &inlineVideo{f: f, fi: fi, w: qt.NewQWidget(f.view.Viewport()), status: "Загружаем видео…", pos: -1}
 	setName(v.w.QObject, "inlineVideo")
+	v.w.SetCursor(tmp(qt.NewQCursor2(qt.ArrowCursor)))
 	if f.d.Assets != nil {
 		if info, ok := f.d.Assets.Video(fi.Id); ok {
 			v.thumb = qt.NewQPixmap4(info.Thumb)

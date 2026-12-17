@@ -36,6 +36,7 @@ type quickBar struct {
 func newQuickBar(f *Feed) *quickBar {
 	q := &quickBar{f: f, w: qt.NewQFrame(f.view.Viewport()), anims: map[string]func(){}}
 	setName(q.w.QObject, "quickBar")
+	q.w.SetCursor(tmp(qt.NewQCursor2(qt.ArrowCursor)))
 	q.lay = qt.NewQHBoxLayout(q.w.QWidget)
 	q.lay.SetContentsMargins(3, 2, 3, 2)
 	q.lay.SetSpacing(0)

@@ -186,7 +186,6 @@ type Feed struct {
 	sweepWanted bool                   // ширина сменилась: картинки прежнего размера убрать (sweepResources)
 	pills       map[string]pill        // имя ресурса реакции или кнопки → обычная и при наведении
 	avatars     map[string]*qt.QPixmap // аватары у строк автора (рисует paintUnder)
-	onAvatar    bool                   // курсор над аватаром (рука)
 	expanded    map[string]bool        // длинные посты, развёрнутые пользователем
 	chosen      map[string]string      // «пост:действие» → выбранное в списке интеграции (подпись)
 	hovered     string                 // ресурс реакции под курсором
@@ -303,6 +302,7 @@ func NewFeed(d FeedDeps) *Feed {
 	f.doc.SetDefaultFont(feedFont())
 	f.setTabs()
 	f.view.SetOpenLinks(false)
+	f.view.Viewport().SetCursor(tmp(qt.NewQCursor2(qt.IBeamCursor)))
 	f.view.SetFrameShape(qt.QFrame__NoFrame)
 	f.view.SetHorizontalScrollBarPolicy(qt.ScrollBarAlwaysOff)
 	f.view.OnAnchorClicked(func(u *qt.QUrl) { f.onAnchor(u.ToString()) })
@@ -318,9 +318,9 @@ func NewFeed(d FeedDeps) *Feed {
 		if end != nil {
 			f.updateDragSelection(end)
 		}
+		f.updateMouseCursor(e.Pos(), e.Buttons()&qt.LeftButton != 0)
 		if e.Buttons() == qt.NoButton {
 			f.quick.hover(e.Pos(), false)
-			f.hoverAvatar(e.Pos())
 		} else {
 			f.quick.hide() // выделяют текст
 		}
@@ -344,8 +344,9 @@ func NewFeed(d FeedDeps) *Feed {
 	})
 	f.view.OnMouseReleaseEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
 		super(e)
-		if e.Button() == qt.LeftButton {
+		if e.Button() == qt.LeftButton && !f.disposed {
 			f.dragSelecting = false
+			f.updateMouseCursor(e.Pos(), false)
 		}
 	})
 	f.view.OnMouseDoubleClickEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
@@ -913,18 +914,16 @@ func (f *Feed) avatarAt(pos *qt.QPoint) *postItem {
 	return nil
 }
 
-// hoverAvatar — над аватаром курсор-рука, как над ссылкой; ушли — снова
-// текстовый (QTextBrowser сам его не вернёт: над пустым полем ссылки не было).
-func (f *Feed) hoverAvatar(pos *qt.QPoint) {
-	on := f.avatarAt(pos) != nil
-	if on == f.onAvatar {
-		return
+// Вызываем после Qt: QTextBrowser ставит руку над ссылкой даже при
+// выделении, а при уходе со ссылки может вернуть обычную стрелку.
+func (f *Feed) updateMouseCursor(pos *qt.QPoint, selecting bool) {
+	shape := qt.IBeamCursor
+	if !selecting && (f.avatarAt(pos) != nil || f.view.AnchorAt(pos) != "") {
+		shape = qt.PointingHandCursor
 	}
-	f.onAvatar = on
-	if on {
-		f.view.Viewport().SetCursor(tmp(qt.NewQCursor2(qt.PointingHandCursor)))
-	} else {
-		f.view.Viewport().SetCursor(tmp(qt.NewQCursor2(qt.IBeamCursor)))
+	vp := f.view.Viewport()
+	if tmp(vp.Cursor()).Shape() != shape {
+		vp.SetCursor(tmp(qt.NewQCursor2(shape)))
 	}
 }
 

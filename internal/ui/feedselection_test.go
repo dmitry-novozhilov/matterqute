@@ -8,6 +8,60 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
+func sendFeedMouse(f *Feed, typ qt.QEvent__Type, at *qt.QPoint, button, buttons qt.MouseButton) {
+	p := tmp(qt.NewQPointF3(float64(at.X()), float64(at.Y())))
+	e := tmp(qt.NewQMouseEvent(typ, p, button, buttons, qt.NoModifier))
+	qt.QCoreApplication_SendEvent(f.view.Viewport().QObject, e.QEvent)
+}
+
+func TestFeedMouseCursor(t *testing.T) {
+	onMain(func() {
+		f := NewFeed(FeedDeps{Me: &model.User{Id: "me"}, Names: func(id string) string { return id }})
+		defer f.view.Delete()
+		defer f.dispose()
+		f.view.Resize(530, 320)
+		f.view.Show()
+		posts := makePosts(1, 1)
+		posts[0].Message = "Текст [ссылка](https://example.com/) дальше"
+		f.SetPosts(posts, false)
+		drained(f)
+
+		point := func(word string) *qt.QPoint {
+			c := tmp(f.doc.Find(word))
+			c.SetPosition(c.SelectionStart() + 2)
+			return tmp(tmp(f.cursorRect(c)).Center())
+		}
+		text, link := point("Текст"), point("ссылка")
+		it := f.items[0]
+		top := f.contentRect(it).Y() + int(tmp(it.content.FrameFormat()).TopMargin())
+		avatar := tmp(qt.NewQPoint2(30, top+16))
+		check := func(where string, want qt.CursorShape) {
+			t.Helper()
+			if got := tmp(f.view.Viewport().Cursor()).Shape(); got != want {
+				t.Errorf("%s: cursor %v, want %v", where, got, want)
+			}
+		}
+		sendFeedMouse(f, qt.QEvent__MouseMove, text, qt.NoButton, qt.NoButton)
+		check("text", qt.IBeamCursor)
+		sendFeedMouse(f, qt.QEvent__MouseMove, avatar, qt.NoButton, qt.NoButton)
+		check("avatar", qt.PointingHandCursor)
+		sendFeedMouse(f, qt.QEvent__MouseMove, link, qt.NoButton, qt.NoButton)
+		check("link after avatar", qt.PointingHandCursor)
+		sendFeedMouse(f, qt.QEvent__MouseMove, text, qt.NoButton, qt.NoButton)
+		check("text after link", qt.IBeamCursor)
+		sendFeedMouse(f, qt.QEvent__MouseButtonPress, text, qt.LeftButton, qt.LeftButton)
+		sendFeedMouse(f, qt.QEvent__MouseMove, avatar, qt.NoButton, qt.LeftButton)
+		check("selecting over avatar", qt.IBeamCursor)
+		sendFeedMouse(f, qt.QEvent__MouseMove, link, qt.NoButton, qt.LeftButton)
+		check("selecting over link", qt.IBeamCursor)
+		sendFeedMouse(f, qt.QEvent__MouseButtonRelease, link, qt.LeftButton, qt.NoButton)
+		check("released over link", qt.PointingHandCursor)
+		if !tmp(f.view.TextCursor()).HasSelection() {
+			t.Error("dragging into a link did not select text")
+		}
+	})
+}
+
 func TestFeedMouseSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -55,22 +109,17 @@ func TestFeedMouseSelection(t *testing.T) {
 						return
 					}
 				}
-				send := func(typ qt.QEvent__Type, at *qt.QPoint, button, buttons qt.MouseButton) {
-					p := tmp(qt.NewQPointF3(float64(at.X()), float64(at.Y())))
-					e := tmp(qt.NewQMouseEvent(typ, p, button, buttons, qt.NoModifier))
-					qt.QCoreApplication_SendEvent(f.view.Viewport().QObject, e.QEvent)
-				}
 				for i, dir := range []struct {
 					from, to *qt.QPoint
 				}{{a, z}, {z, a}} {
 					if i > 0 {
 						before := pointAt(begin - 5)
-						send(qt.QEvent__MouseButtonPress, before, qt.LeftButton, qt.LeftButton)
-						send(qt.QEvent__MouseButtonRelease, before, qt.LeftButton, qt.NoButton)
+						sendFeedMouse(f, qt.QEvent__MouseButtonPress, before, qt.LeftButton, qt.LeftButton)
+						sendFeedMouse(f, qt.QEvent__MouseButtonRelease, before, qt.LeftButton, qt.NoButton)
 					}
-					send(qt.QEvent__MouseButtonPress, dir.from, qt.LeftButton, qt.LeftButton)
-					send(qt.QEvent__MouseMove, dir.to, qt.NoButton, qt.LeftButton)
-					send(qt.QEvent__MouseButtonRelease, dir.to, qt.LeftButton, qt.NoButton)
+					sendFeedMouse(f, qt.QEvent__MouseButtonPress, dir.from, qt.LeftButton, qt.LeftButton)
+					sendFeedMouse(f, qt.QEvent__MouseMove, dir.to, qt.NoButton, qt.LeftButton)
+					sendFeedMouse(f, qt.QEvent__MouseButtonRelease, dir.to, qt.LeftButton, qt.NoButton)
 					f.view.Copy()
 					got := qt.QGuiApplication_Clipboard().Text()
 					if !strings.HasPrefix(got, "оставить 🙂") || !strings.HasSuffix(got, "Сохранить") || strings.Contains(strings.ToLower(got), "пропустить") {

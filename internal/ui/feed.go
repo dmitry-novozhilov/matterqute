@@ -210,6 +210,9 @@ type Feed struct {
 	marks       []string  // подсвечиваемые слова (результаты поиска)
 	unsubscribe func()
 
+	dragSelecting bool
+	dragEnd       *qt.QTextCursor // точный конец выделения, если Qt расширил его до границ фреймов
+
 	backdrop         *chatBackground // nil — оформление не применяется к этой ленте
 	backdropOn       bool            // в раскладке есть место для стыков
 	backdropAnchor   *postItem       // опора тайла при подгрузке сверху
@@ -307,7 +310,14 @@ func NewFeed(d FeedDeps) *Feed {
 	f.view.OnContextMenuEvent(func(_ func(*qt.QContextMenuEvent), e *qt.QContextMenuEvent) { f.contextMenu(e) })
 	f.quick = newQuickBar(f)
 	f.view.OnMouseMoveEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
+		var end *qt.QTextCursor
+		if f.dragSelecting && e.Buttons()&qt.LeftButton != 0 {
+			end = f.view.CursorForPosition(e.Pos())
+		}
 		super(e)
+		if end != nil {
+			f.updateDragSelection(end)
+		}
 		if e.Buttons() == qt.NoButton {
 			f.quick.hover(e.Pos(), false)
 			f.hoverAvatar(e.Pos())
@@ -316,15 +326,47 @@ func NewFeed(d FeedDeps) *Feed {
 		}
 	})
 	f.view.OnMousePressEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
-		if it := f.avatarAt(e.Pos()); it != nil && e.Button() == qt.LeftButton {
-			f.onAnchor(it.link) // как клик по имени автора
-			return
+		left := e.Button() == qt.LeftButton
+		if left {
+			f.dragSelecting = false
+			if it := f.avatarAt(e.Pos()); it != nil {
+				f.onAnchor(it.link) // как клик по имени автора
+				return
+			}
+			if e.Modifiers() == qt.NoModifier {
+				f.pressOutsideSelection(e.Pos())
+			}
 		}
 		super(e)
+		if left && e.Modifiers() == qt.NoModifier {
+			f.dragSelecting = !tmp(f.view.TextCursor()).HasSelection()
+		}
+	})
+	f.view.OnMouseReleaseEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
+		super(e)
+		if e.Button() == qt.LeftButton {
+			f.dragSelecting = false
+		}
+	})
+	f.view.OnMouseDoubleClickEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
+		f.dragSelecting = false
+		f.setDragEnd(nil)
+		super(e)
+	})
+	f.view.OnDestroyed(func() {
+		free(f.dragEnd)
+		f.dragEnd = nil
+	})
+	f.view.OnSelectionChanged(func() {
+		if !f.dragSelecting {
+			f.setDragEnd(nil)
+		}
 	})
 	f.view.OnPaintEvent(func(super func(*qt.QPaintEvent), e *qt.QPaintEvent) {
 		f.paintUnder()
-		super(e)
+		if !f.paintDragSelection(e) {
+			super(e)
+		}
 	})
 	f.view.OnLeaveEvent(func(super func(*qt.QEvent), e *qt.QEvent) {
 		super(e)
@@ -390,6 +432,7 @@ func (f *Feed) Widget() *qt.QWidget { return f.view.QWidget }
 
 func (f *Feed) dispose() {
 	f.disposed = true
+	f.setDragEnd(nil)
 	f.unsubscribe()
 	f.stopMovies()
 	f.stopVideos()
@@ -490,6 +533,8 @@ func (f *Feed) placeholderHTML(iconName, title, text, extra string) {
 // по ходу синхронно шлёт resize и прокрутку (пропала полоса прокрутки), а
 // обработчики ходят по f.items и f.history.
 func (f *Feed) clearDoc() {
+	f.setDragEnd(nil)
+	f.dragSelecting = false
 	f.stopMovies()
 	f.stopVideos()
 	f.stopEmojiAnimations()
@@ -1271,6 +1316,7 @@ func (f *Feed) ScrollToPost(id string) {
 	if i < 0 {
 		return
 	}
+	f.setDragEnd(nil)
 	c := tmp(qt.NewQTextCursor2(f.doc))
 	c.SetPosition(f.items[i].frame.FirstPosition())
 	f.view.SetTextCursor(c)
@@ -2585,7 +2631,7 @@ func (f *Feed) contextMenu(e *qt.QContextMenuEvent) {
 	menu := qt.NewQMenu(f.view.QWidget)
 	cp := menu.QWidget.AddActionWithText("Копировать выделенное")
 	cp.SetShortcut(tmp(qt.NewQKeySequence2("Ctrl+C")))
-	cp.SetEnabled(f.view.TextCursor().HasSelection())
+	cp.SetEnabled(tmp(f.view.TextCursor()).HasSelection())
 	cp.OnTriggered(f.view.Copy)
 	// Адрес ссылки — только если щёлкнули по ссылке; ссылка на само
 	// сообщение — «Копировать ссылку на сообщение» ниже.
@@ -2707,9 +2753,14 @@ func (f *Feed) contextMenu(e *qt.QContextMenuEvent) {
 // copySelection — в буфер только текст: картинки (аватары, реакции, превью) в
 // выделении дали бы символы-заглушки U+FFFC.
 func (f *Feed) copySelection(super func() *qt.QMimeData) *qt.QMimeData {
-	md := super()
-	text := md.Text()
-	md.Delete()
+	var text string
+	if start, end, ok := f.dragRange(); ok {
+		text = f.dragText(start, end)
+	} else {
+		md := super()
+		text = md.Text()
+		md.Delete()
+	}
 	out := qt.NewQMimeData()
 	out.SetText(copiedText(text))
 	return out
@@ -2758,6 +2809,12 @@ func copiedText(text string) string {
 
 // selectionIn — выделенный текст, если выделение целиком внутри поста it; иначе "".
 func (f *Feed) selectionIn(it *postItem) string {
+	if start, end, ok := f.dragRange(); ok {
+		if it != nil && start >= it.frame.FirstPosition() && end <= it.frame.LastPosition() {
+			return copiedText(f.dragText(start, end))
+		}
+		return ""
+	}
 	cur := tmp(f.view.TextCursor())
 	if it == nil || !cur.HasSelection() || cur.SelectionStart() < it.frame.FirstPosition() || cur.SelectionEnd() > it.frame.LastPosition() {
 		return ""

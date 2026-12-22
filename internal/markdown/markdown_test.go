@@ -82,6 +82,21 @@ func TestRender(t *testing.T) {
 	}
 }
 
+func TestEmojiSize(t *testing.T) {
+	r := New(Options{EmojiSize: 32, CustomEmoji: func(name string) string { return "emoji:" + name }})
+	got := r.Render("Релиз 👩🏽‍💻 :tada: :dance: © 2026 `👍 :tada:`")
+	for _, s := range []string{
+		`Релиз <span style="font-family:'Noto Color Emoji';font-size:25px">👩🏽‍💻</span>`,
+		`<span style="font-family:'Noto Color Emoji';font-size:25px">🎉</span>`,
+		`<img src="emoji:dance" width="32" height="32" title=":dance:"> © 2026`,
+		`>👍 :tada:</span>`,
+	} {
+		if !strings.Contains(got, s) {
+			t.Errorf("нет %q в %s", s, got)
+		}
+	}
+}
+
 func TestRenderPlain(t *testing.T) {
 	// Без Options: ~каналы и кастомные эмодзи остаются текстом, упоминания — ссылки.
 	got := Render("~town-square :partyparrot: @bob")

@@ -136,9 +136,16 @@ func TestAutocomplete(t *testing.T) {
 		}
 
 		// : — эмодзи с двух букв; стрелка вниз выбирает следующий.
+		prev := style.emojiSize
+		defer func() { style.emojiSize = prev }()
+		style.emojiSize = 32
 		typed(":tad")
 		if !first(":tada:") {
 			return
+		}
+		l := c.popup.list
+		if pm, h := c.popup.items[0].Icon, tmp(l.VisualItemRect(l.Item(0))).Height(); pm == nil || pm.Width() != 32*resourceDPR || h <= 32 {
+			t.Errorf("подсказка :tada: при размере 32: значок %v, высота строки %d", pm, h)
 		}
 		key(qt.Key_Return)
 		if got := text(); !strings.HasSuffix(got, ":tada: ") {

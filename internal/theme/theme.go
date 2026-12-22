@@ -164,3 +164,6 @@ const (
 	MonoFamily  = "PT Mono"
 	EmojiFamily = "Noto Color Emoji"
 )
+
+// EmojiFontSize — кегль Noto Color Emoji для значка со стороной size px.
+func EmojiFontSize(size int) int { return size * 4 / 5 }

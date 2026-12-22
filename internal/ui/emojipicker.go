@@ -13,12 +13,13 @@ import (
 )
 
 const (
-	pickerCols   = 9
-	pickerCell   = 34
-	pickerIcon   = 24
-	pickerPad    = 8
-	pickerHeader = 26
+	defaultEmojiSize = 24
+	pickerCols       = 9
+	pickerPad        = 8
+	pickerHeader     = 26
 )
+
+var emojiSizes = []int{16, defaultEmojiSize, 32}
 
 // pickerSection — раздел сетки: «Недавние», разделы Unicode, «Эмодзи сервера».
 type pickerSection struct {
@@ -40,6 +41,8 @@ type emojiPicker struct {
 	grid     *qt.QWidget
 	preview  *qt.QLabel
 	name     *qt.QLabel
+	iconSize int
+	cellSize int
 	sections []*pickerSection
 	all      []*pickerSection // без поиска
 	hover    string
@@ -50,7 +53,9 @@ type emojiPicker struct {
 }
 
 func newEmojiPicker(parent *qt.QWidget, image func(string, int) *qt.QPixmap) *emojiPicker {
-	p := &emojiPicker{w: qt.NewQFrame3(parent, qt.Popup|qt.FramelessWindowHint), image: image}
+	p := &emojiPicker{w: qt.NewQFrame3(parent, qt.Popup|qt.FramelessWindowHint), image: image, iconSize: style.emojiSize}
+	// Даже с мелкими эмодзи оставляем место по ширине для всех вкладок.
+	p.cellSize = max(34, p.iconSize+10)
 	setName(p.w.QObject, "emojiPicker")
 	p.w.SetAttribute(qt.WA_DeleteOnClose)
 	p.w.OnDestroyed(func() { p.closed = true })
@@ -66,9 +71,10 @@ func newEmojiPicker(parent *qt.QWidget, image func(string, int) *qt.QPixmap) *em
 	})
 
 	tabs := qt.NewQWidget2()
+	setName(tabs.QObject, "emojiTabs")
 	p.tabs = qt.NewQHBoxLayout(tabs)
 	p.tabs.SetContentsMargins(0, 0, 0, 0)
-	p.tabs.SetSpacing(2)
+	p.tabs.SetSpacing(0)
 
 	p.grid = qt.NewQWidget2()
 	p.grid.SetMouseTracking(true)
@@ -86,10 +92,12 @@ func newEmojiPicker(parent *qt.QWidget, image func(string, int) *qt.QPixmap) *em
 	p.scroll.SetWidget(p.grid)
 	p.scroll.SetFrameShape(qt.QFrame__NoFrame)
 	p.scroll.SetHorizontalScrollBarPolicy(qt.ScrollBarAlwaysOff)
-	p.scroll.SetFixedHeight(6*pickerCell + pickerHeader)
+	p.scroll.SetFixedHeight(6*p.cellSize + pickerHeader)
 
 	p.preview = qt.NewQLabel2()
-	p.preview.SetFixedSize2(28, 28)
+	previewSize := max(28, p.iconSize+4)
+	p.preview.SetFixedSize2(previewSize, previewSize)
+	p.preview.SetAlignment(qt.AlignCenter)
 	p.name = qt.NewQLabel2()
 	setName(p.name.QObject, "emojiName")
 	foot := qt.NewQHBoxLayout2()
@@ -105,13 +113,16 @@ func newEmojiPicker(parent *qt.QWidget, image func(string, int) *qt.QPixmap) *em
 	lay.AddWidget(p.scroll.QWidget)
 	lay.AddLayout(foot.QLayout)
 
+	// Все 11 кнопок помещаются в один ряд. Отступы входят в саму кнопку.
+	tabSize := max(30, p.iconSize+4)
 	pal := Pal()
 	p.w.SetStyleSheet(fmt.Sprintf(`QFrame#emojiPicker { background: %[1]s; border: 1px solid %[2]s; border-radius: 6px; }
 QScrollArea, QScrollArea > QWidget > QWidget { background: %[1]s; }
-QToolButton { border: none; border-radius: 4px; background: transparent; }
-QToolButton:hover { background: %[3]s; }
-QLabel#emojiName { font-family: "%[5]s"; font-size: 12px; color: %[4]s; }`, pal.Surf, pal.Line2, pal.Hover, pal.Tx2, monoFamily()))
-	p.w.SetFixedWidth(pickerCols*pickerCell + 2*pickerPad + 2*pickerPad + 10)
+QWidget#emojiTabs QToolButton { border: none; border-radius: 4px; background: transparent;
+    min-width: %[6]dpx; max-width: %[6]dpx; min-height: %[6]dpx; max-height: %[6]dpx; }
+QWidget#emojiTabs QToolButton:hover { background: %[3]s; }
+QLabel#emojiName { font-family: "%[5]s"; font-size: 12px; color: %[4]s; }`, pal.Surf, pal.Line2, pal.Hover, pal.Tx2, monoFamily(), tabSize))
+	p.w.SetFixedWidth(pickerCols*p.cellSize + 4*pickerPad + 12)
 	return p
 }
 
@@ -123,14 +134,14 @@ func (p *emojiPicker) setSections(sections []*pickerSection) {
 			it.Widget().DeleteLater()
 		}
 	}
+	iconSize := tmp(qt.NewQSize2(p.iconSize, p.iconSize))
 	for _, s := range sections {
 		if len(s.names) == 0 {
 			continue
 		}
 		b := qt.NewQToolButton2()
-		b.SetFixedSize2(30, 28)
 		b.SetIcon(tmp(qt.NewQIcon2(s.tab)))
-		b.SetIconSize(tmp(qt.NewQSize2(18, 18)))
+		b.SetIconSize(iconSize)
 		b.SetToolTip(s.title)
 		b.SetFocusPolicy(qt.NoFocus)
 		b.OnClicked(func() {
@@ -165,25 +176,29 @@ func (p *emojiPicker) filter() {
 	y := 0
 	for _, s := range p.sections {
 		s.top = y
-		y += pickerHeader + (len(s.names)+pickerCols-1)/pickerCols*pickerCell
+		y += p.sectionHeight(s)
 	}
-	p.grid.SetFixedSize2(pickerCols*pickerCell+2*pickerPad, max(y+pickerPad, p.scroll.Height()))
+	p.grid.SetFixedSize2(pickerCols*p.cellSize+2*pickerPad, max(y+pickerPad, p.scroll.Height()))
 	p.scroll.VerticalScrollBar().SetValue(0)
 	p.setHover("")
 	p.grid.Update()
 }
 
+func (p *emojiPicker) sectionHeight(s *pickerSection) int {
+	return pickerHeader + (len(s.names)+pickerCols-1)/pickerCols*p.cellSize
+}
+
 // cell — где в сетке i-й эмодзи раздела.
 func (p *emojiPicker) cell(s *pickerSection, i int) (x, y int) {
-	return pickerPad + i%pickerCols*pickerCell, s.top + pickerHeader + i/pickerCols*pickerCell
+	return pickerPad + i%pickerCols*p.cellSize, s.top + pickerHeader + i/pickerCols*p.cellSize
 }
 
 func (p *emojiPicker) at(x, y int) string {
 	for _, s := range p.sections {
-		if y < s.top+pickerHeader || y >= s.top+pickerHeader+(len(s.names)+pickerCols-1)/pickerCols*pickerCell {
+		if y < s.top+pickerHeader || y >= s.top+p.sectionHeight(s) {
 			continue
 		}
-		col, row := (x-pickerPad)/pickerCell, (y-s.top-pickerHeader)/pickerCell
+		col, row := (x-pickerPad)/p.cellSize, (y-s.top-pickerHeader)/p.cellSize
 		if x < pickerPad || col >= pickerCols {
 			return ""
 		}
@@ -203,7 +218,7 @@ func (p *emojiPicker) setHover(name string) {
 		p.preview.Clear()
 		p.name.SetText("")
 	} else {
-		p.preview.SetPixmap(p.image(name, 28))
+		p.preview.SetPixmap(p.image(name, p.preview.Width()))
 		p.name.SetText(":" + name + ":")
 	}
 	p.grid.Update()
@@ -216,25 +231,24 @@ func (p *emojiPicker) paint(clip *qt.QRect) {
 	painter.SetRenderHint(qt.QPainter__Antialiasing)
 	head := pixelFont(12, qt.QFont__DemiBold)
 	for _, s := range p.sections {
-		bottom := s.top + pickerHeader + (len(s.names)+pickerCols-1)/pickerCols*pickerCell
+		bottom := s.top + p.sectionHeight(s)
 		if bottom < clip.Top() || s.top > clip.Bottom() {
 			continue
 		}
 		painter.SetFont(head)
 		painter.SetPen(qcolor(pal.Tx2))
-		painter.DrawText7(pickerPad+2, s.top, pickerCols*pickerCell, pickerHeader, int(qt.AlignVCenter|qt.AlignLeft), s.title)
+		painter.DrawText7(pickerPad+2, s.top, pickerCols*p.cellSize, pickerHeader, int(qt.AlignVCenter|qt.AlignLeft), s.title)
 		for i, name := range s.names {
 			x, y := p.cell(s, i)
-			if y+pickerCell < clip.Top() || y > clip.Bottom() {
+			if y+p.cellSize < clip.Top() || y > clip.Bottom() {
 				continue
 			}
 			if name == p.hover {
 				painter.SetPenWithStyle(qt.NoPen)
 				painter.SetBrush(qbrush(pal.Hover))
-				painter.DrawRoundedRect(tmp(qt.NewQRectF4(float64(x), float64(y), pickerCell, pickerCell)), 4, 4)
+				painter.DrawRoundedRect(tmp(qt.NewQRectF4(float64(x), float64(y), float64(p.cellSize), float64(p.cellSize))), 4, 4)
 			}
-			off := (pickerCell - pickerIcon) / 2
-			painter.DrawPixmap9(x+off, y+off, p.image(name, pickerIcon))
+			drawCenteredIcon(painter, x, y, p.cellSize, p.image(name, p.iconSize))
 		}
 	}
 }
@@ -298,15 +312,30 @@ func emojiPixmapSized(char string, size int) *qt.QPixmap {
 	if pm := style.icons[key]; pm != nil {
 		return pm
 	}
-	img := qt.NewQImage3(size*resourceDPR, size*resourceDPR, qt.QImage__Format_ARGB32_Premultiplied)
-	defer free(img)
-	img.SetDevicePixelRatio(resourceDPR)
-	img.Fill2(qt.Transparent)
-	p := qt.NewQPainter2(img.QPaintDevice)
-	p.SetFont(cachedFont([]string{theme.EmojiFamily}, size*4/5, qt.QFont__Normal))
-	p.DrawText7(0, 0, size, size, int(qt.AlignCenter), char)
+	// У встроенного Noto Color Emoji растровые глифы на 109 px. Рисуем
+	// в родном размере с запасом: поля у разных символов неодинаковые.
+	const em = 109
+	const canvas = em * 3 / 2
+	glyph := qt.NewQPixmap2(canvas, canvas)
+	defer free(glyph)
+	glyph.FillWithFillColor(tmp(qt.NewQColor2(qt.Transparent)))
+	p := qt.NewQPainter2(glyph.QPaintDevice)
+	p.SetFont(cachedFont([]string{theme.EmojiFamily}, em, qt.QFont__Normal))
+	p.DrawText7(0, 0, canvas, canvas, int(qt.AlignCenter), char)
 	free(p)
-	pm := qt.QPixmap_FromImage(img)
+
+	// Вписываем в квадрат сам рисунок без прозрачных полей шрифта.
+	ink := tmp(qt.NewQRegion5(tmp(glyph.Mask())))
+	bounds := tmp(ink.BoundingRect())
+	side := max(bounds.Width(), bounds.Height())
+	if side == 0 {
+		return emptyPixmap(size)
+	}
+	square := tmp(qt.NewQRect4(0, 0, side, side))
+	square.MoveCenter(tmp(bounds.Center()))
+	crop := glyph.CopyWithRect(square)
+	defer free(crop)
+	pm := crop.Scaled3(size*resourceDPR, size*resourceDPR, qt.KeepAspectRatio, qt.SmoothTransformation)
 	pm.SetDevicePixelRatio(resourceDPR)
 	style.icons[key] = pm
 	return pm
@@ -344,7 +373,7 @@ func (m *MainWindow) pickEmoji(parent *qt.QWidget, pos *qt.QPoint, above bool, o
 	})
 	m.picker = picker
 	picker.onPick = onPick
-	picker.setSections(m.pickerSections())
+	picker.setSections(m.pickerSections(picker.iconSize))
 	// Анимированные эмодзи сервера крутятся, пока окно открыто.
 	animate := func() {
 		for _, name := range m.customEmoji {
@@ -371,24 +400,24 @@ func (m *MainWindow) pickEmoji(parent *qt.QWidget, pos *qt.QPoint, above bool, o
 	picker.search.SetFocus()
 	m.loadEmojiData(func() {
 		if !picker.closed {
-			picker.setSections(m.pickerSections())
+			picker.setSections(m.pickerSections(picker.iconSize))
 			animate()
 		}
 	})
 }
 
-func (m *MainWindow) pickerSections() []*pickerSection {
+func (m *MainWindow) pickerSections(size int) []*pickerSection {
 	recent := m.recent.Names()
 	if len(recent) == 0 {
 		recent = emoji.Quick
 	}
-	out := []*pickerSection{{title: "Недавние", tab: iconPixmap("clock", Pal().Tx2, 18), names: recent}}
+	out := []*pickerSection{{title: "Недавние", tab: iconPixmap("clock", Pal().Tx2, size), names: recent}}
 	tabs := []string{"😀", "🧑", "🐻", "🍔", "✈️", "⚽", "💡", "🔣", "🏁"}
 	for i, c := range emoji.Categories() {
-		out = append(out, &pickerSection{title: c.Title, tab: emojiPixmapSized(tabs[i], 18), names: c.Names})
+		out = append(out, &pickerSection{title: c.Title, tab: emojiPixmapSized(tabs[i], size), names: c.Names})
 	}
 	if len(m.customEmoji) > 0 {
-		out = append(out, &pickerSection{title: "Эмодзи сервера", tab: iconPixmap("smile-plus", Pal().Tx2, 18), names: m.customEmoji})
+		out = append(out, &pickerSection{title: "Эмодзи сервера", tab: iconPixmap("smile-plus", Pal().Tx2, size), names: m.customEmoji})
 	}
 	return out
 }

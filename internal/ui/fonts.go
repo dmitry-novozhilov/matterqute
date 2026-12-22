@@ -117,8 +117,8 @@ func feedPx(n int) int {
 	return int(math.Round(float64(n) * float64(style.fonts.Feed.Size) / float64(defaultFonts.Feed.Size)))
 }
 
-// fontSizeRe — размеры в HTML ленты: моноширинный (код, время) и остальной текст.
-var fontSizeRe = regexp.MustCompile(`(font-family:'PT Mono';)?font-size:(\d+)px`)
+// Размеры в HTML ленты: код и время — моноширинным, эмодзи — без масштаба.
+var fontSizeRe = regexp.MustCompile(`(font-family:'(?:PT Mono|` + theme.EmojiFamily + `)';)?font-size:(\d+)px`)
 
 // scaleFonts — HTML ленты пишется в пикселях макета (лента 14 px, моно 13 px):
 // перед вставкой в документ размеры пересчитываются под выбранные шрифты, а
@@ -131,6 +131,9 @@ func scaleFonts(html string) string {
 	}
 	return fontSizeRe.ReplaceAllStringFunc(html, func(m string) string {
 		sub := fontSizeRe.FindStringSubmatch(m)
+		if sub[1] == "font-family:'"+theme.EmojiFamily+"';" {
+			return m
+		}
 		n, _ := strconv.Atoi(sub[2])
 		if sub[1] != "" {
 			return fmt.Sprintf("font-family:'%s';font-size:%dpx", f.Mono.Family, max(minFontSize-2, n-defaultFonts.Mono.Size+f.Mono.Size))

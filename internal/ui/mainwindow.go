@@ -87,6 +87,7 @@ type MainWindow struct {
 	threadsHead    *header
 	threadWin      *qt.QWidget // окно отстёгнутого треда; nil — тред в правой колонке
 	threadsList    *qt.QListWidget
+	threadRow      threadRowLayout
 	panel          *ThreadPanel
 	thread         *threadView // открытый в панели тред; nil — панель закрыта
 	assets         *Assets
@@ -534,7 +535,7 @@ func (m *MainWindow) restyle() {
 	m.refreshHeader()
 	m.sidebar.DoItemsLayout() // шрифт сайдбара мог поменяться — с ним высота строк
 	m.sidebar.Viewport().Update()
-	m.threadsList.Viewport().Update()
+	m.layoutThreads()
 }
 
 func (m *MainWindow) setConnection(c ConnState) {

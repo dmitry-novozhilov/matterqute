@@ -22,8 +22,6 @@ const threadsID = "@threads"
 // Роль данных элемента списка тредов: id корня.
 const threadIDRole = int(qt.UserRole) + 2
 
-const threadRowHeight = 80
-
 func threadRowID(it *qt.QListWidgetItem) string {
 	if it == nil {
 		return ""
@@ -452,7 +450,7 @@ func (m *MainWindow) setupThreadsList() {
 		}
 	})
 	d.OnSizeHint(func(super func(*qt.QStyleOptionViewItem, *qt.QModelIndex) *qt.QSize, opt *qt.QStyleOptionViewItem, idx *qt.QModelIndex) *qt.QSize {
-		return tmp(qt.NewQSize2(tmp(opt.Rect()).Width(), threadRowHeight)) // Qt копирует ответ
+		return tmp(qt.NewQSize2(tmp(opt.Rect()).Width(), m.threadRow.height())) // Qt копирует ответ
 	})
 	l.SetItemDelegate(d.QAbstractItemDelegate)
 	l.OnMousePressEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
@@ -547,6 +545,33 @@ func threadMeta(t *model.ThreadResponse) string {
 	return meta
 }
 
+// Три строки: канал с автором и временем, начало сообщения, счётчики.
+// Высота общая для всего списка: в превью могут быть и код, и эмодзи.
+type threadRowLayout struct {
+	small, clock, badge *qt.QFont
+	headH, textH, metaH int
+}
+
+const threadPadY = 10
+
+func (l threadRowLayout) height() int {
+	return 2*threadPadY + l.headH + l.textH + l.metaH
+}
+
+func (m *MainWindow) layoutThreads() {
+	l := &m.threadRow
+	l.small = font(style.fonts.Feed, feedPx(12), qt.QFont__Normal)
+	l.clock = font(style.fonts.Mono, style.fonts.Mono.Size-1, qt.QFont__Normal)
+	l.badge = font(style.fonts.Feed, feedPx(11), qt.QFont__DemiBold)
+	height := func(f *qt.QFont) int { return tmp(qt.NewQFontMetrics(f)).Height() }
+	small := height(l.small)
+	l.headH = max(18, small, height(l.clock))
+	l.textH = max(22, style.emojiSize, height(feedFont()), height(font(style.fonts.Mono, style.fonts.Mono.Size, qt.QFont__Normal))) + 2
+	l.metaH = max(18, small, height(l.badge)+4)
+	m.threadsList.DoItemsLayout()
+	m.threadsList.Viewport().Update()
+}
+
 func (m *MainWindow) paintThreadRow(p *qt.QPainter, opt *qt.QStyleOptionViewItem, t *model.ThreadResponse) {
 	pal := Pal()
 	r := tmp(opt.Rect())
@@ -561,12 +586,12 @@ func (m *MainWindow) paintThreadRow(p *qt.QPainter, opt *qt.QStyleOptionViewItem
 		return fm.HorizontalAdvance(s)
 	}
 	if t == nil {
-		text("Тредов пока нет", r.X(), y, r.Width(), r.Height(), pixelFont(14, qt.QFont__Normal), pal.Tx2, qt.AlignHCenter)
+		text("Тредов пока нет", r.X(), y, r.Width(), r.Height(), feedFont(), pal.Tx2, qt.AlignHCenter)
 		return
 	}
 	unread := t.UnreadReplies > 0 || t.UnreadMentions > 0
-	small := pixelFont(12, qt.QFont__Normal)
-	mono := cachedFont([]string{monoFamily()}, 12, qt.QFont__Normal)
+	l := m.threadRow
+	y += threadPadY
 
 	head, msg := "", ""
 	if root := t.Post; root != nil {
@@ -578,15 +603,17 @@ func (m *MainWindow) paintThreadRow(p *qt.QPainter, opt *qt.QStyleOptionViewItem
 		} else {
 			head += m.st.Name(root.UserId)
 		}
-		msg = markdown.PreviewLine(root.Message, markdown.Options{Me: m.s.Me.Username, Palette: pal})
+		msg = markdown.PreviewLine(root.Message, markdown.Options{Me: m.s.Me.Username, Palette: pal, EmojiSize: style.emojiSize})
 	}
-	timeW := text(time.UnixMilli(t.LastReplyAt).Format("15:04"), x, y+10, w, 16, mono, pal.Tx2, qt.AlignRight)
-	text(head, x, y+10, w-timeW-8, 16, small, pal.Tx2, qt.AlignLeft)
+	timeW := text(time.UnixMilli(t.LastReplyAt).Format("15:04"), x, y, w, l.headH, l.clock, pal.Tx2, qt.AlignRight)
+	text(head, x, y, w-timeW-8, l.headH, l.small, pal.Tx2, qt.AlignLeft)
+	y += l.headH
 	weight := qt.QFont__Normal
 	if unread {
 		weight = qt.QFont__DemiBold
 	}
-	drawRichLine(p, msg, x, y+28, w, 22, pixelFont(14, weight))
+	drawRichLine(p, msg, x, y, w, l.textH, weight)
+	y += l.textH
 
 	meta, metaColor := threadMeta(t), pal.Tx2
 	mx := x
@@ -596,27 +623,27 @@ func (m *MainWindow) paintThreadRow(p *qt.QPainter, opt *qt.QStyleOptionViewItem
 		p.SetRenderHint(qt.QPainter__Antialiasing)
 		p.SetPenWithStyle(qt.NoPen)
 		p.SetBrush(qbrush(pal.Acc))
-		p.DrawEllipse2(mx, y+55, 6, 6)
+		p.DrawEllipse2(mx, y+l.metaH/2-3, 6, 6)
 		p.Restore()
 		mx += 12
 	}
 	right := x + w
 	if t.UnreadMentions > 0 {
 		badge := fmt.Sprintf("@ %d", t.UnreadMentions)
-		bf := pixelFont(11, qt.QFont__DemiBold)
-		bw := tmp(qt.NewQFontMetrics(bf)).HorizontalAdvance(badge) + 14
+		bw := tmp(qt.NewQFontMetrics(l.badge)).HorizontalAdvance(badge) + 14
 		p.Save()
 		p.SetRenderHint(qt.QPainter__Antialiasing)
 		p.SetPenWithStyle(qt.NoPen)
 		p.SetBrush(qbrush(pal.Acc))
-		p.DrawRoundedRect(tmp(qt.NewQRectF4(float64(right-bw), float64(y+49), float64(bw), 18)), 9, 9)
-		p.SetFont(bf)
+		radius := float64(l.metaH) / 2
+		p.DrawRoundedRect(tmp(qt.NewQRectF4(float64(right-bw), float64(y), float64(bw), float64(l.metaH))), radius, radius)
+		p.SetFont(l.badge)
 		p.SetPen(qcolor(pal.OnAcc))
-		p.DrawText7(right-bw, y+49, bw, 18, int(qt.AlignCenter), badge)
+		p.DrawText7(right-bw, y, bw, l.metaH, int(qt.AlignCenter), badge)
 		p.Restore()
 		right -= bw + 8
 	}
-	text(meta, mx, y+50, right-mx, 16, small, metaColor, qt.AlignLeft)
+	text(meta, mx, y, right-mx, l.metaH, l.small, metaColor, qt.AlignLeft)
 }
 
 func firstLine(s string, n int) string {
@@ -632,11 +659,11 @@ func firstLine(s string, n int) string {
 // drawRichLine — строка rich (HTML с оформлением — жирный, код, ссылки,
 // эмодзи) в прямоугольнике x, y, w×h, по вертикали по центру. Цвет текста —
 // из палитры приложения.
-func drawRichLine(p *qt.QPainter, rich string, x, y, w, h int, f *qt.QFont) {
+func drawRichLine(p *qt.QPainter, rich string, x, y, w, h int, weight qt.QFont__Weight) {
 	if rich == "" {
 		return
 	}
-	doc := richLineDoc(rich, w, f)
+	doc := richLineDoc(rich, w, weight)
 	defer doc.Delete()
 	p.Save()
 	p.Translate2(float64(x), float64(y)+(float64(h)-doc.Size().Height())/2)
@@ -646,7 +673,8 @@ func drawRichLine(p *qt.QPainter, rich string, x, y, w, h int, f *qt.QFont) {
 
 // richLineDoc — документ из rich в одну строку не шире w: не влезает —
 // обрезан с «…» (оформление до обреза остаётся).
-func richLineDoc(rich string, w int, f *qt.QFont) *qt.QTextDocument {
+func richLineDoc(rich string, w int, weight qt.QFont__Weight) *qt.QTextDocument {
+	f := font(style.fonts.Feed, style.fonts.Feed.Size, weight)
 	doc := qt.NewQTextDocument()
 	doc.SetDefaultFont(f)
 	doc.SetDocumentMargin(0)
@@ -654,7 +682,7 @@ func richLineDoc(rich string, w int, f *qt.QFont) *qt.QTextDocument {
 	opt := doc.DefaultTextOption()
 	opt.SetWrapMode(qt.QTextOption__NoWrap)
 	doc.SetDefaultTextOption(opt)
-	doc.SetHtml(rich)
+	doc.SetHtml(scaleFonts(rich))
 	if doc.IdealWidth() <= float64(w) {
 		return doc
 	}

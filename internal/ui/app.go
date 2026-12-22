@@ -73,7 +73,24 @@ type Badge interface{ SetCount(n int64) error }
 func (a *App) SetLauncher(b Badge) { a.launcher = b }
 
 func NewApp(cfg *config.Config, tokens *config.Tokens, log *slog.Logger) *App {
+	style.emojiSize = defaultEmojiSize
+	if slices.Contains(emojiSizes, cfg.EmojiSize) {
+		style.emojiSize = cfg.EmojiSize
+	}
 	a := &App{cfg: cfg, tokens: tokens, log: log, shell: NewShell()}
+	a.shell.OnEmojiSize = func(size int) {
+		style.emojiSize = size
+		a.cfg.EmojiSize = size
+		a.saveConfig()
+		for _, sv := range a.servers {
+			if m := sv.main; m != nil && !m.closed {
+				m.eachFeed((*Feed).resizeEmoji)
+				m.panel.feed.resizeEmoji()
+				m.search.feed.resizeEmoji()
+				m.layoutThreads()
+			}
+		}
+	}
 	a.chatBackground.settings = cfg.ChatBackground
 	if !cfg.ChatBackground.Disabled {
 		tile, err := loadChatTexture(cfg.ChatBackground)

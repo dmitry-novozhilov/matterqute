@@ -315,7 +315,7 @@ func TestThreadPreviewMarkdown(t *testing.T) {
 		shot(t, m, "threads-markdown")
 
 		// Не влезает — обрезано с «…», оформление в начале цело.
-		doc := richLineDoc(got, 160, pixelFont(14, qt.QFont__Normal))
+		doc := richLineDoc(got, 160, qt.QFont__Normal)
 		defer doc.Delete()
 		if text := doc.ToPlainText(); doc.IdealWidth() > 160 || !strings.HasPrefix(text, "Релиз") || !strings.HasSuffix(text, "…") {
 			t.Errorf("elided preview %q, %.0f px wide", text, doc.IdealWidth())

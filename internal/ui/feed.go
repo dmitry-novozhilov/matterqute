@@ -24,6 +24,7 @@ import (
 	"matterqute/internal/markdown"
 	"matterqute/internal/sched"
 	"matterqute/internal/store"
+	"matterqute/internal/theme"
 )
 
 // Посты одного автора с перерывом меньше этого идут без заголовка.
@@ -448,7 +449,7 @@ func (f *Feed) dispose() {
 
 func (f *Feed) restyleRenderer() {
 	f.md = markdown.New(markdown.Options{Me: f.d.Me.Username, ChannelExists: f.d.ChannelExists, CustomEmoji: f.customEmoji, Palette: Pal(),
-		Highlight: f.marks})
+		Highlight: f.marks, EmojiSize: style.emojiSize})
 }
 
 // SetMarks — что подсвечивать в тексте (слова запроса поиска).
@@ -774,6 +775,10 @@ func (f *Feed) invalidate(match func(p *model.Post) bool) {
 			f.stale[it.post.Id] = true
 		}
 	}
+	f.redrawStale()
+}
+
+func (f *Feed) redrawStale() {
 	if len(f.stale) == 0 {
 		return
 	}
@@ -1405,17 +1410,32 @@ func (f *Feed) refreshSoon(id string) {
 	})
 }
 
+// resizeEmoji — заново раскладываем только посты с реакциями или эмодзи.
+// Посты в очереди сразу получат новый размер.
+func (f *Feed) resizeEmoji() {
+	f.restyleRenderer()
+	f.quick.setNames(nil)
+	f.quick.restyle()
+	for _, it := range f.items {
+		if strings.Contains(it.html, `src="reaction:`) || strings.Contains(it.html, `src="emoji:`) || strings.Contains(it.html, theme.EmojiFamily) {
+			f.stale[it.post.Id] = true
+		}
+	}
+	f.redrawStale()
+}
+
 // customEmoji — картинка кастомного эмодзи в тексте: ресурс документа
-// «emoji:имя» 20 px; у анимированного кадры подменяются в нём же.
+// «emoji:имя»; у анимированного кадры подменяются в нём же.
 func (f *Feed) customEmoji(name string) string {
 	path := f.customEmojiPath(name)
 	if path == "" {
 		return ""
 	}
 	src := "emoji:" + name
-	if _, ok := f.resources[src]; !ok {
-		pm := f.emojiPixmap(name, path, 20)
-		f.addResource(src, pm, 20, 20)
+	size := style.emojiSize
+	if f.resources[src][0] != size {
+		pm := f.emojiPixmap(name, path, size)
+		f.addResource(src, pm, size, size)
 		free(pm)
 		f.animateEmoji(name)
 	}
@@ -1466,7 +1486,7 @@ func (f *Feed) animateEmoji(name string) {
 func (f *Feed) emojiFrame(name string) {
 	changed := false
 	if src := "emoji:" + name; f.resources[src] != [2]int{} {
-		pm := f.emojiPixmap(name, f.d.Assets.Emoji(name), 20)
+		pm := f.emojiPixmap(name, f.d.Assets.Emoji(name), f.resources[src][0])
 		f.setResource(src, pm)
 		free(pm)
 		changed = true
@@ -2374,26 +2394,27 @@ func (f *Feed) threadHTML(p *model.Post) string {
 // поэтому картинкой.
 func (f *Feed) reactionPill(src, name string, count int, mine bool) (w, h int) {
 	pal := Pal()
-	label, emojiText, custom := "", "", ""
+	size := style.emojiSize
+	label, fallback, custom := "", "", ""
+	var system *qt.QPixmap
 	if name != "" {
 		label = fmt.Sprint(count)
 		if s, ok := emoji.Char(name); ok {
-			emojiText = s
+			system = emojiPixmapSized(s, size)
 		} else if path := f.customEmojiPath(name); path != "" {
 			custom = path
 		} else {
-			emojiText = ":" + name + ":"
+			fallback = ":" + name + ":"
 		}
 	}
-	h = 24
+	h = size + 8
 	countFont := pixelFont(12, qt.QFont__DemiBold)
-	emojiFont := pixelFont(16, qt.QFont__Normal)
-	emojiW := 16
-	if custom == "" && emojiText != "" {
-		emojiW = tmp(qt.NewQFontMetrics(emojiFont)).HorizontalAdvance(emojiText)
+	emojiW := size
+	if fallback != "" {
+		emojiW = tmp(qt.NewQFontMetrics(countFont)).HorizontalAdvance(fallback)
 	}
 	if name == "" {
-		w = 32
+		w = h + 8
 	} else {
 		w = 6 + emojiW + 4 + tmp(qt.NewQFontMetrics(countFont)).HorizontalAdvance(label) + 8
 	}
@@ -2407,21 +2428,23 @@ func (f *Feed) reactionPill(src, name string, count int, mine bool) (w, h int) {
 		p.SetRenderHint(qt.QPainter__Antialiasing)
 		p.SetPenWithPen(qpen(border, 1))
 		p.SetBrush(qbrush(bg))
-		p.DrawRoundedRect(tmp(qt.NewQRectF4(0.5, 0.5, float64(w-1), float64(h-1))), 11.5, 11.5)
+		radius := float64(h-1) / 2
+		p.DrawRoundedRect(tmp(qt.NewQRectF4(0.5, 0.5, float64(w-1), float64(h-1))), radius, radius)
 		if name == "" {
-			p.DrawPixmap9((w-16)/2, (h-16)/2, iconPixmap("smile-plus", pal.Tx2, 16))
+			p.DrawPixmap9((w-size)/2, (h-size)/2, iconPixmap("smile-plus", pal.Tx2, size))
 		} else {
-			if custom != "" {
-				em := f.emojiPixmap(name, custom, 16)
-				p.DrawPixmap9(6, (h-16)/2, em)
-				free(em)
-			} else {
-				p.SetFont(emojiFont)
-				p.SetPen(qcolor(fg))
-				p.DrawText7(6, 0, emojiW+1, h, int(qt.AlignVCenter|qt.AlignLeft), emojiText)
-			}
 			p.SetFont(countFont)
 			p.SetPen(qcolor(fg))
+			switch {
+			case system != nil:
+				drawCenteredIcon(p, 6, (h-size)/2, size, system)
+			case custom != "":
+				em := f.emojiPixmap(name, custom, size)
+				drawCenteredIcon(p, 6, (h-size)/2, size, em)
+				free(em)
+			default:
+				p.DrawText7(6, 0, emojiW+1, h, int(qt.AlignVCenter|qt.AlignLeft), fallback)
+			}
 			p.DrawText7(6+emojiW+4, 0, w-emojiW-10, h, int(qt.AlignVCenter|qt.AlignLeft), label)
 		}
 		free(p) // до картинки: рисование кончается в деструкторе

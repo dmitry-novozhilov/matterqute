@@ -2,6 +2,24 @@ package emoji
 
 import "testing"
 
+func TestFind(t *testing.T) {
+	for _, s := range []string{"", "текст 123 #* © ® ↔", "☀\ufe0e", "👍\ufe0e"} {
+		if lo, hi := Find([]byte(s)); lo != -1 || hi != -1 {
+			t.Errorf("Find(%q) = %d, %d, ожидался обычный текст", s, lo, hi)
+		}
+	}
+	const prefix = "текст: "
+	for _, s := range []string{
+		"👍🏽🎉", "©️", "🇷🇺", "1️⃣#⃣", "☝🏽", "🧑🏽‍🦰", "🏳️‍🌈",
+		Display("rainbow_flag"), Display("woman-running"), "👩‍❤️‍👨",
+	} {
+		text := prefix + s + "! 👍"
+		if lo, hi := Find([]byte(text)); lo != len(prefix) || hi != len(prefix)+len(s) {
+			t.Errorf("Find(%q) = %d, %d, нужны границы %q", text, lo, hi, s)
+		}
+	}
+}
+
 func TestDisplay(t *testing.T) {
 	for name, want := range map[string]string{
 		"+1":           "👍",

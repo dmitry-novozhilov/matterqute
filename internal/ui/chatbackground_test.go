@@ -532,7 +532,7 @@ func TestChatBackdropThreadList(t *testing.T) {
 		}
 		y1 := tmp(l.VisualItemRect(l.Item(1))).Y()
 		y2 := tmp(l.VisualItemRect(l.Item(2))).Y()
-		if y1 != threadRowHeight || y2+32 >= vp.Height() {
+		if y1 != m.threadRow.height() || y2+32 >= vp.Height() {
 			t.Errorf("test rows not visible in viewport: %d, %d, height %d", y1, y2, vp.Height())
 			return
 		}

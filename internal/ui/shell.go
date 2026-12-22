@@ -62,15 +62,16 @@ type Shell struct {
 	OnSelectServer   func(i int)         // выбран сервер в меню «Сервер»
 	OnStatus         func(at *qt.QPoint) // открыть панель статуса (клик по @user или «Файл → Статус…»)
 	OnAddServer      func()
-	OnRemoveServer   func() // «Удалить сервер…» — текущий
-	OnTrayColors     func() // «Вид → Значок в трее…»
-	OnChatBackground func() // «Вид → Фон чатов…»
-	OnBrowseChannels func() // «Файл → Обзор каналов…» — на текущем сервере
-	OnSwitcher       func() // «Файл → Перейти к каналу…» — на текущем сервере
-	OnNewMessage     func() // «Файл → Новое личное сообщение…»
-	OnMarkAllRead    func() // «Файл → Отметить всё прочитанным» — на текущем сервере
-	OnProfile        func() // «Файл → Профиль и уведомления…»
-	OnCreateChannel  func() // «Файл → Создать канал…»
+	OnRemoveServer   func()         // «Удалить сервер…» — текущий
+	OnTrayColors     func()         // «Вид → Значок в трее…»
+	OnChatBackground func()         // «Вид → Фон чатов…»
+	OnEmojiSize      func(size int) // «Вид → Размер эмодзи»
+	OnBrowseChannels func()         // «Файл → Обзор каналов…» — на текущем сервере
+	OnSwitcher       func()         // «Файл → Перейти к каналу…» — на текущем сервере
+	OnNewMessage     func()         // «Файл → Новое личное сообщение…»
+	OnMarkAllRead    func()         // «Файл → Отметить всё прочитанным» — на текущем сервере
+	OnProfile        func()         // «Файл → Профиль и уведомления…»
+	OnCreateChannel  func()         // «Файл → Создать канал…»
 	// «Вид → Имена людей» — на текущем сервере: что выбрано и можно ли
 	// менять (ok=false — не вошли), и выбор.
 	OnNameFormatState func() (format string, locked, ok bool)
@@ -168,6 +169,7 @@ func NewShell() *Shell {
 	fontsAct := view.QWidget.AddActionWithText("Шрифты…")
 	fontsAct.OnTriggered(func() { showFontsDialog(s.w.QWidget) })
 	s.buildZoomMenu(view.AddMenuWithTitle("Масштаб"))
+	s.buildEmojiSizeMenu(view.AddMenuWithTitle("Размер эмодзи"))
 	view.QWidget.AddActionWithText("Фон чатов…").OnTriggered(func() {
 		if s.OnChatBackground != nil {
 			s.OnChatBackground()
@@ -467,9 +469,6 @@ func (s *Shell) Raise() {
 	s.w.ActivateWindow()
 }
 
-// buildNamesMenu — «Вид → Имена людей»: отметки — по текущему серверу при
-// каждом открытии (у каждого сервера своя настройка); запретил сервер
-// менять — пункты серые.
 // buildZoomMenu — «Вид → Масштаб»: крупнее, мельче, обычный; сочетания
 // работают и в окне треда (ApplicationShortcut), в заголовке — текущий.
 func (s *Shell) buildZoomMenu(menu *qt.QMenu) {
@@ -493,6 +492,24 @@ func (s *Shell) buildZoomMenu(menu *qt.QMenu) {
 	s.w.OnDestroyed(OnThemeChanged(title)) // масштаб — через подписчиков темы
 }
 
+func (s *Shell) buildEmojiSizeMenu(menu *qt.QMenu) {
+	group := qt.NewQActionGroup(menu.QObject)
+	for _, size := range emojiSizes {
+		a := menu.QWidget.AddActionWithText(fmt.Sprintf("%d×%d", size, size))
+		a.SetCheckable(true)
+		group.AddAction(a)
+		a.SetChecked(size == style.emojiSize)
+		a.OnTriggered(func() {
+			if size != style.emojiSize && s.OnEmojiSize != nil {
+				s.OnEmojiSize(size)
+			}
+		})
+	}
+}
+
+// buildNamesMenu — «Вид → Имена людей»: отметки — по текущему серверу при
+// каждом открытии (у каждого сервера своя настройка); запретил сервер
+// менять — пункты серые.
 func (s *Shell) buildNamesMenu(menu *qt.QMenu) {
 	group := qt.NewQActionGroup(s.w.QObject)
 	acts := map[string]*qt.QAction{}

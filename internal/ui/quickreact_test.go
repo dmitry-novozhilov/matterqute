@@ -60,12 +60,12 @@ func TestQuickReactions(t *testing.T) {
 		waitFor(t, "recent emoji loaded", func() bool { return m.emojiLoaded })
 		settle()
 		// Панель по размеру всех кнопок — и после перерисовки набора в видимой панели.
-		if w := q.w.Width(); w < (quickReactCount+1)*quickButton {
+		if w := q.w.Width(); w < (quickReactCount+1)*quickButtonSize() {
 			t.Errorf("bar is %d px wide for %d buttons", w, quickReactCount+1)
 		}
 		q.setNames(nil)
 		hoverPost(f, last)
-		if w := q.w.Width(); w < (quickReactCount+1)*quickButton {
+		if w := q.w.Width(); w < (quickReactCount+1)*quickButtonSize() {
 			t.Errorf("bar rebuilt while visible is %d px wide", w)
 		}
 		shotWidget(t, m.w, "quick-reactions")

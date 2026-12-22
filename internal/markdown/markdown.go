@@ -45,6 +45,9 @@ type Options struct {
 	// анимированных: кадры подменяет вызывающий); "" — нет (или ещё не загружена:
 	// вызывающий сам решает, догружать ли и перерисовывать).
 	CustomEmoji func(name string) string
+	// EmojiSize — сторона эмодзи в ленте, px. Без настройки системные
+	// эмодзи наследуют шрифт текста, у картинок сервера размер 20 px.
+	EmojiSize int
 	// Palette — цвета темы для упоминаний, кода, цитат, таблиц; пусто — светлая.
 	Palette theme.Palette
 	// Highlight — что подсветить (результаты поиска): слова, начинающиеся с
@@ -232,11 +235,35 @@ func (r *qtRenderer) writeEntities(w util.BufWriter, value []byte) {
 		if out == "" {
 			continue
 		}
-		r.writeMarked(w, value[last:start])
+		r.writeText(w, value[last:start])
 		w.WriteString(out)
 		last = end
 	}
-	r.writeMarked(w, value[last:])
+	r.writeText(w, value[last:])
+}
+
+// Эмодзи, вставленные как Unicode, оставляем текстом для копирования.
+func (r *qtRenderer) writeText(w util.BufWriter, value []byte) {
+	if r.o.EmojiSize > 0 {
+		for {
+			start, end := emoji.Find(value)
+			if start < 0 {
+				break
+			}
+			r.writeMarked(w, value[:start])
+			w.WriteString(r.emojiText(string(value[start:end])))
+			value = value[end:]
+		}
+	}
+	r.writeMarked(w, value)
+}
+
+func (r *qtRenderer) emojiText(s string) string {
+	if r.o.EmojiSize <= 0 {
+		return s
+	}
+	return fmt.Sprintf(`<span style="font-family:'%s';font-size:%dpx">%s</span>`,
+		theme.EmojiFamily, theme.EmojiFontSize(r.o.EmojiSize), html.EscapeString(s))
 }
 
 // writeMarked — обычный текст; слова, начинающиеся с искомых (Highlight), —
@@ -297,7 +324,7 @@ func (r *qtRenderer) channel(name string) string {
 
 func (r *qtRenderer) emoji(name string) string {
 	if s, ok := emoji.Char(name); ok {
-		return s
+		return r.emojiText(s)
 	}
 	if r.o.CustomEmoji == nil {
 		return ""
@@ -309,7 +336,11 @@ func (r *qtRenderer) emoji(name string) string {
 	if strings.HasPrefix(src, "/") {
 		src = (&url.URL{Scheme: "file", Path: src}).String()
 	}
-	return `<img src="` + html.EscapeString(src) + `" width="20" height="20" title=":` + html.EscapeString(name) + `:">`
+	size := r.o.EmojiSize
+	if size <= 0 {
+		size = 20
+	}
+	return fmt.Sprintf(`<img src="%s" width="%d" height="%d" title=":%s:">`, html.EscapeString(src), size, size, html.EscapeString(name))
 }
 
 func isWordByte(b byte) bool {

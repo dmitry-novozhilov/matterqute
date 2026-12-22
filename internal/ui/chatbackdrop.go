@@ -216,7 +216,7 @@ func (m *MainWindow) paintThreadBackdrop(p *qt.QPainter, opt *qt.QStyleOptionVie
 		}
 		return nil
 	}
-	// Текст и плашка упоминаний лежат в пределах y+10…y+67.
+	// По краям строки над и под текстом оставлено место для стыков.
 	protected := func(y int) chatbg.Row {
 		return chatbg.Row{Top: float64(y + 8), Bottom: float64(y + h - 8), Right: float64(w)}
 	}
@@ -251,7 +251,7 @@ func (m *MainWindow) paintThreadBackdrop(p *qt.QPainter, opt *qt.QStyleOptionVie
 	}
 	edge(at(row-1), root, upper, protected(0), true)
 	edge(root, at(row+1), protected(0), lower, false)
-	b.paintTexture(p, 0, 0, w, h, row*threadRowHeight)
+	b.paintTexture(p, 0, 0, w, h, row*h)
 }
 
 func blankChatRow(y float64, w int) chatbg.Row {

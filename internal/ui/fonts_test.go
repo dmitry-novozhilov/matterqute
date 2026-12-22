@@ -11,7 +11,85 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 
 	"matterqute/internal/config"
+	"matterqute/internal/markdown"
+	"matterqute/internal/theme"
 )
+
+// Шрифт, которым Qt разложил текст, а не только заданный документу.
+func checkTextSize(t *testing.T, doc *qt.QTextDocument, text string, size int) {
+	t.Helper()
+	tmp(doc.Size())
+	cur := tmp(doc.Find(text))
+	if cur.IsNull() {
+		t.Errorf("нет текста %q", text)
+		return
+	}
+	b := tmp(cur.Block())
+	runs := b.Layout().GlyphRuns2(cur.SelectionStart()-b.Position(), 1)
+	if len(runs) == 0 {
+		t.Errorf("нет глифов для %q", text)
+		return
+	}
+	if f := tmp(runs[0].RawFont()); f.PixelSize() != float64(size) {
+		t.Errorf("%q: %s %.1f px, нужно %d px (шрифт документа %d px)", text, f.FamilyName(), f.PixelSize(), size, tmp(doc.DefaultFont()).PixelSize())
+	}
+}
+
+func TestThreadFonts(t *testing.T) {
+	_, s := startFake(t, model.CollapsedThreadsAlwaysOn)
+	onMain(func() {
+		defer SetFonts(style.chosen)
+		defer SetZoom(style.zoom)
+		SetFonts(config.Fonts{Feed: config.Font{Size: 18}})
+		SetZoom(150)
+		m := NewMainWindow(s, slog.New(slog.NewTextHandler(io.Discard, nil)), "", t.TempDir())
+		defer m.Close()
+		root := openTown(t, m)
+		if root == nil {
+			return
+		}
+		m.openThread(root.Id)
+		if !waitFor(t, "ответы в треде", func() bool { return len(m.panel.feed.items) == 4 }) {
+			return
+		}
+		check := func(size int) {
+			settle()
+			checkTextSize(t, m.feed.doc, root.Message, size)
+			checkTextSize(t, m.panel.feed.doc, root.Message, size)
+			checkTextSize(t, m.panel.feed.doc, "Посмотрел", size)
+		}
+		check(27)
+		m.detachThread()
+		check(27)
+		SetZoom(100)
+		check(18)
+		m.toggleDetach()
+		check(18)
+
+		m.selectChannel(threadsID)
+		l := m.threadsList
+		if !waitFor(t, "список тредов", func() bool { return l.Count() > 0 }) {
+			return
+		}
+		rowHeight := func() int { return tmp(l.VisualItemRect(l.Item(0))).Height() }
+		before := rowHeight()
+		SetZoom(150)
+		settle()
+		if got := rowHeight(); got <= before || got != m.threadRow.height() {
+			t.Errorf("высота строки при увеличении: %d → %d, нужно %d", before, got, m.threadRow.height())
+		}
+		msg := markdown.PreviewLine("Версия `v2.1` готова 👍", markdown.Options{EmojiSize: style.emojiSize})
+		doc := richLineDoc(msg, 600, qt.QFont__DemiBold)
+		defer free(doc)
+		checkTextSize(t, doc, "Версия", 27)
+		checkTextSize(t, doc, "v2.1", 20)
+		checkTextSize(t, doc, "👍", theme.EmojiFontSize(style.emojiSize))
+		if h := tmp(doc.Size()).Height(); h > float64(m.threadRow.textH) {
+			t.Errorf("превью высотой %.1f px не помещается в %d px", h, m.threadRow.textH)
+		}
+		shot(t, m, "thread-fonts")
+	})
+}
 
 func TestScaleFonts(t *testing.T) {
 	onMain(func() {

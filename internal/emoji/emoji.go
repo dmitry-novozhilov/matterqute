@@ -2,10 +2,12 @@
 package emoji
 
 import (
+	"bytes"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/mattermost/mattermost/server/public/model"
 )
@@ -42,6 +44,67 @@ func Display(name string) string {
 		return s
 	}
 	return ":" + name + ":"
+}
+
+// По тем же данным Unicode, что у окна выбора. Например, «©» само по себе
+// остаётся текстом, а «©️» с селектором U+FE0F — эмодзи.
+var emojiBases = sync.OnceValue(func() map[rune]bool {
+	bases := make(map[rune]bool)
+	for _, group := range unicodeGroups {
+		for _, code := range group.codes {
+			for part := range strings.SplitSeq(code, "-200d-") {
+				first, _, _ := strings.Cut(part, "-")
+				n, _ := strconv.ParseInt(first, 16, 32)
+				bases[rune(n)] = code == first || bases[rune(n)]
+			}
+		}
+	}
+	return bases
+})
+
+// Find — байтовые границы первой группы эмодзи в тексте или (-1, -1).
+// Не отделяем модификаторы, части флагов и составных эмодзи друг от друга.
+func Find(text []byte) (int, int) {
+	start := -1
+	joined := false
+	for i := 0; i < len(text); {
+		r, n := utf8.DecodeRune(text[i:])
+		if emojiPart(r, text[i+n:], start >= 0, joined) {
+			if start < 0 {
+				start = i
+			}
+			joined = r == 0x200d
+		} else if start >= 0 {
+			return start, i
+		}
+		i += n
+	}
+	if start < 0 {
+		return -1, -1
+	}
+	return start, len(text)
+}
+
+func skinTone(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
+
+func emojiPart(r rune, rest []byte, inEmoji, joined bool) bool {
+	switch {
+	case r == '#' || r == '*' || r >= '0' && r <= '9':
+		return bytes.HasPrefix(rest, []byte("\ufe0f\u20e3")) || bytes.HasPrefix(rest, []byte("\u20e3"))
+	case r < 0x2000 && r != '©' && r != '®':
+		return false // обычный текст — без поиска в таблице
+	case r == 0x200d || r == 0xfe0f || r == 0x20e3 || skinTone(r) || r >= 0xe0020 && r <= 0xe007f:
+		return inEmoji
+	case r >= 0x1f1e6 && r <= 0x1f1ff:
+		return true // флаг
+	}
+	plain, ok := emojiBases()[r]
+	if !ok {
+		return false
+	}
+	// В составных эмодзи селектор может быть опущен (в том числе в Char).
+	next, _ := utf8.DecodeRune(rest)
+	return next != 0xfe0e && (plain || joined || next == 0xfe0f || next == 0x200d || skinTone(next))
 }
 
 // Names — имена всех системных эмодзи по алфавиту (для автодополнения :).

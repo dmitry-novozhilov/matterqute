@@ -13,25 +13,23 @@ import (
 	"matterqute/internal/emoji"
 )
 
-const (
-	suggestLimit = 20 // строк в списке; видно 8, остальное — прокруткой
-	suggestRow   = 32
-)
+const suggestLimit = 20 // строк в списке; видно до 8, остальное — прокруткой
 
 // Suggestion — строка списка автодополнения.
 type Suggestion struct {
 	Insert string      // что вставить вместо набранного слова: «@bob », «~town-square », «:tada: »
 	Title  string      // «@bob», «Town Square», «:tada:»
 	Sub    string      // «Борис Иванов», «~town-square»
-	Icon   *qt.QPixmap // аватар, иконка канала, эмодзи (20 px)
+	Icon   *qt.QPixmap // аватар, иконка канала, эмодзи
 }
 
 // suggestPopup — список подсказок над полем ввода. Фокус остаётся в поле:
 // стрелки, Enter, Tab и Esc поле перехватывает и передаёт сюда.
 type suggestPopup struct {
-	frame *qt.QFrame
-	list  *qt.QListWidget
-	items []Suggestion
+	frame    *qt.QFrame
+	list     *qt.QListWidget
+	items    []Suggestion
+	iconSize int
 
 	onPick func(Suggestion)
 }
@@ -52,7 +50,7 @@ func newSuggestPopup(parent *qt.QWidget) *suggestPopup {
 		}
 	})
 	d.OnSizeHint(func(_ func(*qt.QStyleOptionViewItem, *qt.QModelIndex) *qt.QSize, opt *qt.QStyleOptionViewItem, _ *qt.QModelIndex) *qt.QSize {
-		return tmp(qt.NewQSize2(tmp(opt.Rect()).Width(), suggestRow)) // Qt копирует ответ
+		return tmp(qt.NewQSize2(tmp(opt.Rect()).Width(), p.rowHeight())) // Qt копирует ответ
 	})
 	p.list.SetItemDelegate(d.QAbstractItemDelegate)
 	p.list.OnItemClicked(func(it *qt.QListWidgetItem) {
@@ -69,8 +67,10 @@ func newSuggestPopup(parent *qt.QWidget) *suggestPopup {
 
 func (p *suggestPopup) visible() bool { return p.frame.IsVisible() && len(p.items) > 0 }
 
+func (p *suggestPopup) rowHeight() int { return max(32, p.iconSize+8) }
+
 // show — список items над виджетом anchor (рамка поля ввода), по его ширине.
-func (p *suggestPopup) show(items []Suggestion, anchor *qt.QWidget) {
+func (p *suggestPopup) show(items []Suggestion, anchor *qt.QWidget, kind complete.Kind) {
 	keep := ""
 	if row := p.list.CurrentRow(); row >= 0 && row < len(p.items) {
 		keep = p.items[row].Insert // догрузились результаты сервера — выбор не сбрасываем
@@ -81,6 +81,10 @@ func (p *suggestPopup) show(items []Suggestion, anchor *qt.QWidget) {
 		return
 	}
 	p.list.Clear()
+	p.iconSize = 20
+	if kind == complete.Emoji {
+		p.iconSize = style.emojiSize
+	}
 	cur := 0
 	for i, it := range items {
 		p.list.AddItem(it.Title)
@@ -89,9 +93,9 @@ func (p *suggestPopup) show(items []Suggestion, anchor *qt.QWidget) {
 		}
 	}
 	p.list.SetCurrentRow(cur)
-	h := min(len(items), 8)*suggestRow + 8 + 2
 	w := min(anchor.Width(), 520)
 	at := anchor.MapTo2(p.frame.ParentWidget(), tmp(qt.NewQPoint2(0, 0)))
+	h := min(min(len(items), 8)*p.rowHeight()+8+2, at.Y()-4)
 	p.frame.SetGeometry(at.X(), at.Y()-h-4, w, h)
 	p.frame.Raise()
 	p.frame.Show()
@@ -145,9 +149,9 @@ func (p *suggestPopup) paintRow(painter *qt.QPainter, opt *qt.QStyleOptionViewIt
 	}
 	x, cy := r.X()+8, r.Y()+r.Height()/2
 	if s.Icon != nil {
-		painter.DrawPixmap9(x, cy-10, s.Icon)
+		drawCenteredIcon(painter, x, cy-p.iconSize/2, p.iconSize, s.Icon)
 	}
-	x += 28
+	x += p.iconSize + 8
 	titleColor := pal.Tx
 	if selected {
 		titleColor = pal.SelTx
@@ -241,12 +245,13 @@ func (m *MainWindow) suggestions(tok complete.Token, chID string, r *remote) []S
 		}
 	case complete.Emoji:
 		names := complete.EmojiNames(append(slices.Clone(emoji.Names()), r.emoji...), tok.Query, suggestLimit)
+		size := style.emojiSize
 		for _, name := range names {
 			s := Suggestion{Insert: ":" + name + ": ", Title: ":" + name + ":"}
 			if c, ok := emoji.Char(name); ok {
-				s.Icon = emojiPixmapSized(c, 20)
+				s.Icon = emojiPixmapSized(c, size)
 			} else if path := m.assets.Emoji(name); path != "" {
-				pm := tmp(qt.NewQPixmap4(path)).Scaled3(20*resourceDPR, 20*resourceDPR, qt.KeepAspectRatio, qt.SmoothTransformation)
+				pm := tmp(qt.NewQPixmap4(path)).Scaled3(size*resourceDPR, size*resourceDPR, qt.KeepAspectRatio, qt.SmoothTransformation)
 				pm.SetDevicePixelRatio(resourceDPR)
 				s.Icon = pm
 			} else {

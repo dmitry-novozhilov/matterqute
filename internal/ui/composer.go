@@ -994,7 +994,7 @@ func (c *Composer) updateSuggest() {
 		if gen != c.tokGen || !c.edit.HasFocus() {
 			return // уже набрали другое или ушли из поля
 		}
-		c.suggestPopup().show(items, c.frame.QWidget)
+		c.suggestPopup().show(items, c.frame.QWidget, tok.Kind)
 	})
 }
 

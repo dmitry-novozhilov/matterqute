@@ -41,13 +41,14 @@ var style = struct {
 	fonts      config.Fonts         // шрифты в деле: выбранные с масштабом
 	chosen     config.Fonts         // выбранные в «Шрифтах», умолчания подставлены
 	zoom       int                  // масштаб, % (Ctrl+= / Ctrl+− / Ctrl+0)
+	emojiSize  int                  // сторона эмодзи в логических пикселях
 	formatBar  bool                 // панель оформления над полем ввода
 	typingShow bool                 // показывать, кто печатает
 	typingSend bool                 // сообщать, что печатаю я
 	alert      bool                 // мигать значком окна на панели задач при уведомлении
 }{mode: ThemeSystem, pal: theme.Light, listeners: map[int]func(){}, icons: map[string]*qt.QPixmap{}, avatars: map[string]*qt.QPixmap{},
 	qfonts: map[string]*qt.QFont{},
-	fonts:  defaultFonts, chosen: defaultFonts, zoom: 100, typingShow: true, typingSend: true, alert: true}
+	fonts:  defaultFonts, chosen: defaultFonts, zoom: 100, emojiSize: defaultEmojiSize, typingShow: true, typingSend: true, alert: true}
 
 // Pal — палитра текущей темы.
 func Pal() theme.Palette { return style.pal }
@@ -131,6 +132,13 @@ func OnThemeChanged(f func()) (remove func()) {
 	style.nextID++
 	style.listeners[id] = f
 	return func() { delete(style.listeners, id) }
+}
+
+// drawCenteredIcon вписывает значок в квадрат по центру. У эмодзи сервера
+// стороны могут быть разной длины.
+func drawCenteredIcon(p *qt.QPainter, x, y, side int, pm *qt.QPixmap) {
+	w, h := pm.Width()/resourceDPR, pm.Height()/resourceDPR
+	p.DrawPixmap9(x+(side-w)/2, y+(side-h)/2, pm)
 }
 
 // iconPixmap — иконка из дизайн-пакета цветом color размером size×size (логических px).

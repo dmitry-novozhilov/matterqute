@@ -12,11 +12,11 @@ import (
 )
 
 const (
-	quickReactCount = 10 // сколько недавних реакций в панели у сообщения
-	quickButton     = 26 // кнопка панели, px (и в QSS: иначе min-width темы)
+	quickReactCount = 10 // максимум недавних реакций в панели у сообщения
+	quickMargin     = 3  // по краям панели и по бокам разделителя
 )
 
-// quickBar — панель реакций у сообщения под курсором: десять недавних (как
+// quickBar — панель реакций у сообщения под курсором: до десяти недавних (как
 // «Недавние» в окне выбора — настройка recent_emojis, общая с веб-клиентом) и
 // кнопка окна выбора из всех. Своя реакция отмечена, клик снимает её.
 // Виджеты в документ не встраиваются, поэтому это ребёнок viewport ленты над
@@ -38,7 +38,7 @@ func newQuickBar(f *Feed) *quickBar {
 	setName(q.w.QObject, "quickBar")
 	q.w.SetCursor(tmp(qt.NewQCursor2(qt.ArrowCursor)))
 	q.lay = qt.NewQHBoxLayout(q.w.QWidget)
-	q.lay.SetContentsMargins(3, 2, 3, 2)
+	q.lay.SetContentsMargins(quickMargin, 2, quickMargin, 2)
 	q.lay.SetSpacing(0)
 	q.more = q.button("Все реакции…")
 	q.more.SetCheckable(false)
@@ -50,19 +50,21 @@ func newQuickBar(f *Feed) *quickBar {
 	sep := qt.NewQFrame2()
 	setName(sep.QObject, "quickSep")
 	sep.SetFixedSize2(1, 18)
-	q.lay.AddSpacing(3)
+	q.lay.AddSpacing(quickMargin)
 	q.lay.AddWidget(sep.QWidget)
-	q.lay.AddSpacing(3)
+	q.lay.AddSpacing(quickMargin)
 	q.lay.AddWidget(q.more.QWidget)
 	q.restyle()
 	q.w.Hide()
 	return q
 }
 
+func quickButtonSize() int { return style.emojiSize + 6 }
+
 func (q *quickBar) button(tip string) *qt.QToolButton {
 	b := qt.NewQToolButton2()
-	b.SetFixedSize2(quickButton, quickButton)
-	b.SetIconSize(tmp(qt.NewQSize2(20, 20)))
+	b.SetFixedSize2(quickButtonSize(), quickButtonSize())
+	b.SetIconSize(tmp(qt.NewQSize2(style.emojiSize, style.emojiSize)))
 	b.SetFocusPolicy(qt.NoFocus)
 	b.SetCheckable(true)
 	b.SetToolTip(tip)
@@ -75,8 +77,10 @@ func (q *quickBar) restyle() {
 QFrame#quickSep { background: %[2]s; }
 QToolButton { border: none; border-radius: 4px; background: transparent; min-width: %[5]dpx; min-height: %[5]dpx; }
 QToolButton:hover { background: %[3]s; }
-QToolButton:checked { background: %[4]s; }`, pal.Surf, pal.Line2, pal.Hover, pal.SelBg, quickButton))
-	q.more.SetIcon(icon("smile-plus", pal.Tx2, 18))
+QToolButton:checked { background: %[4]s; }`, pal.Surf, pal.Line2, pal.Hover, pal.SelBg, quickButtonSize()))
+	q.more.SetFixedSize2(quickButtonSize(), quickButtonSize())
+	q.more.SetIconSize(tmp(qt.NewQSize2(style.emojiSize, style.emojiSize)))
+	q.more.SetIcon(icon("smile-plus", pal.Tx2, style.emojiSize))
 	q.refresh()
 }
 
@@ -125,7 +129,7 @@ func (q *quickBar) setIcon(b *qt.QToolButton, name string) {
 	if q.f.d.EmojiImage == nil {
 		return
 	}
-	b.SetIcon(tmp(qt.NewQIcon2(q.f.d.EmojiImage(name, 20, func() {
+	b.SetIcon(tmp(qt.NewQIcon2(q.f.d.EmojiImage(name, style.emojiSize, func() {
 		if !q.f.disposed && slices.Contains(q.names, name) {
 			q.refresh() // кастомное догрузилось
 		}
@@ -178,6 +182,11 @@ func (q *quickBar) place(reposition bool) {
 	if q.f.d.QuickReactions != nil {
 		names = q.f.d.QuickReactions()
 	}
+	// В узком треде оставляем «Все реакции» и столько недавних, сколько
+	// помещается. Кроме кнопок — поля, разделитель и рамка.
+	vp := q.f.view.Viewport()
+	room := vp.Width() - 4*quickMargin - 1 - 2*q.w.FrameWidth()
+	names = names[:min(len(names), max(0, room/quickButtonSize()-1))]
 	resized := len(names) != len(q.names)
 	q.setNames(names)
 	for j, b := range q.btns {
@@ -190,10 +199,9 @@ func (q *quickBar) place(reposition bool) {
 		return
 	}
 	size := tmp(q.w.SizeHint())
-	vp := q.f.view.Viewport()
 	x, h := max(0, vp.Width()-size.Width()-feedPadRight), size.Height()
 	ymax := vp.Height() - h
-	if ymax < 0 {
+	if ymax < 0 || size.Width() > vp.Width() {
 		q.conceal()
 		return
 	}

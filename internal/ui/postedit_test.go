@@ -107,16 +107,31 @@ func TestEditDeletePost(t *testing.T) {
 		reply := last(m.panel.feed)
 		waitFor(t, "4 replies", func() bool { p := feedPost(m.feed, root.Id); return p != nil && p.ReplyCount == 4 })
 		pc := m.panel.composer
+		qt.QApplication_SetActiveWindow(m.w.Window())
+		// Одного фокуса мало: без строки в раскладке пустого абзаца
+		// Qt не рисует курсор до ввода первой буквы.
+		checkCaret := func(after string) {
+			settle()
+			doc := pc.edit.Document()
+			lines := doc.FirstBlock().Layout().LineCount()
+			if !pc.edit.HasFocus() || !doc.IsEmpty() || lines != 1 {
+				t.Errorf("thread editor after %s: focus=%v empty=%v lines=%d", after, pc.edit.HasFocus(), doc.IsEmpty(), lines)
+			}
+		}
 		key(pc, qt.Key_Up)
 		if pc.Editing() != reply.Id || c.Editing() != "" {
 			t.Errorf("Up in the thread: thread composer edits %q, channel composer %q", pc.Editing(), c.Editing())
 		}
+		key(pc, qt.Key_Escape)
+		checkCaret("Esc")
+		key(pc, qt.Key_Up)
 		pc.setBlocks(markdown.ToBlocks("мой ответ, ~~поправленный~~"))
 		key(pc, qt.Key_Return)
 		waitFor(t, "edited reply", func() bool {
 			p := feedPost(m.panel.feed, reply.Id)
 			return p != nil && p.Message == "мой ответ, ~~поправленный~~"
 		})
+		checkCaret("saving")
 		m.confirmDelete(feedPost(m.panel.feed, reply.Id))
 		labelled(m.deleteDialog.w.QObject, "Удалить").Click()
 		waitFor(t, "reply deleted", func() bool {

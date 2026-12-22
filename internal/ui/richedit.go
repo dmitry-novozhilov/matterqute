@@ -167,8 +167,13 @@ func writeBlocks(cur *qt.QTextCursor, blocks []markdown.Block) {
 		if i > 0 {
 			cur.InsertBlock2(blockFormat(b.Kind), blockCharFormat(b.Kind))
 		} else {
+			// Оба формата — за один шаг, как в InsertBlock2. Отдельный
+			// SetBlockCharFormat в Qt 6.8 сбрасывает раскладку первого
+			// пустого абзаца, и курсор пропадает до первого ввода.
+			cur.BeginEditBlock()
 			cur.SetBlockFormat(blockFormat(b.Kind))
 			cur.SetBlockCharFormat(blockCharFormat(b.Kind))
+			cur.EndEditBlock()
 		}
 		switch b.Kind {
 		case markdown.Bullet, markdown.Ordered:

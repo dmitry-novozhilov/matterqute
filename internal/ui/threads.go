@@ -106,6 +106,18 @@ func (t *threadView) cancelRequest() {
 	}
 }
 
+func (m *MainWindow) isThreadOpen(rootID string) bool {
+	return m.thread != nil && m.thread.rootID == rootID
+}
+
+// Отметка не входит в документ. В ленте меняется только правое поле,
+// а в списке тредов — ещё и фон строки.
+func (m *MainWindow) updateThreadMarker() {
+	vp := m.feed.view.Viewport()
+	vp.Update2(vp.Width()-feedPadRight, 0, feedPadRight, vp.Height())
+	m.threadsList.Viewport().Update()
+}
+
 // openThread показывает тред в правой панели и грузит его целиком.
 func (m *MainWindow) openThread(rootID string) { m.openThreadAt(rootID, "") }
 
@@ -137,7 +149,7 @@ func (m *MainWindow) openThreadAt(rootID, focus string) {
 	}
 	t := &threadView{rootID: rootID, tl: &store.Timeline{}, started: time.Now(), focus: focus}
 	m.thread = t
-	m.threadsList.Viewport().Update()
+	m.updateThreadMarker()
 	m.panel.head.set(nil, m.threadTitleHTML(t), "")
 	m.updateFollowButton()
 	m.updateThreadWindowTitle()
@@ -292,7 +304,7 @@ func (m *MainWindow) closeThread() {
 		t.cancelRequest()
 	}
 	m.thread = nil
-	m.threadsList.Viewport().Update()
+	m.updateThreadMarker()
 	m.panel.w.SetVisible(false)
 	m.panel.feed.SetLinkTarget("")
 	m.panel.hideProgress()
@@ -423,7 +435,7 @@ func (m *MainWindow) setupThreadsList() {
 	d := qt.NewQStyledItemDelegate2(l.QObject)
 	d.OnPaint(func(super func(*qt.QPainter, *qt.QStyleOptionViewItem, *qt.QModelIndex), p *qt.QPainter, opt *qt.QStyleOptionViewItem, idx *qt.QModelIndex) {
 		t := m.st.Thread(threadRowID(l.ItemFromIndex(idx)))
-		open := t != nil && m.thread != nil && t.PostId == m.thread.rootID
+		open := t != nil && m.isThreadOpen(t.PostId)
 		if t != nil && m.chatBackground.enabled() {
 			m.paintThreadBackdrop(p, opt, idx.Row(), t.Post)
 		} else {
@@ -435,7 +447,8 @@ func (m *MainWindow) setupThreadsList() {
 		}
 		m.paintThreadRow(p, opt, t)
 		if open {
-			paintThreadMarker(p, tmp(opt.Rect()))
+			r := tmp(opt.Rect())
+			paintThreadMarker(p, r.X()+r.Width(), r.Y(), r.Height())
 		}
 	})
 	d.OnSizeHint(func(super func(*qt.QStyleOptionViewItem, *qt.QModelIndex) *qt.QSize, opt *qt.QStyleOptionViewItem, idx *qt.QModelIndex) *qt.QSize {
@@ -503,13 +516,18 @@ func (m *MainWindow) refreshThreads() {
 	}
 }
 
-// paintThreadMarker — в правом поле строки, остриём к панели треда.
-func paintThreadMarker(p *qt.QPainter, r *qt.QRect) {
-	right, mid := float64(r.X()+r.Width()), float64(r.Y()+r.Height()/2)
+// paintThreadMarker — в правом поле сообщения или строки списка, остриём
+// к панели треда. На коротком сообщении оставляем место для концов линии.
+func paintThreadMarker(p *qt.QPainter, right, top, height int) {
+	half := min(28, height/2-2)
+	if half <= 0 {
+		return
+	}
+	mid := top + height/2
 	path := tmp(qt.NewQPainterPath())
-	path.MoveTo2(right-12, mid-28)
-	path.LineTo2(right-4, mid)
-	path.LineTo2(right-12, mid+28)
+	path.MoveTo2(float64(right-12), float64(mid-half))
+	path.LineTo2(float64(right-4), float64(mid))
+	path.LineTo2(float64(right-12), float64(mid+half))
 	pen := qpen(Pal().Acc, 3)
 	pen.SetCapStyle(qt.RoundCap)
 	pen.SetJoinStyle(qt.RoundJoin)

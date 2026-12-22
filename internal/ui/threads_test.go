@@ -95,6 +95,67 @@ func checkThreadMarker(t *testing.T, l *qt.QListWidget, row int, open bool) {
 	}
 }
 
+// В правом поле ленты вершина отметки должна быть только у корня открытого треда.
+func checkFeedThreadMarker(t *testing.T, f *Feed, want string) {
+	t.Helper()
+	settle()
+	vp := f.view.Viewport()
+	pm := vp.Grab()
+	defer free(pm)
+	img := pm.ToImage()
+	defer free(img)
+	dpr := img.DevicePixelRatio()
+	x := int(float64(vp.Width()-4) * dpr)
+	accent := qcolor(Pal().Acc).Rgb()
+	found := false
+	for y := 0; y < vp.Height(); y++ {
+		if img.Pixel(x, int(float64(y)*dpr)) != accent {
+			continue
+		}
+		if it := f.postAtY(y); it == nil || it.post.Id != want {
+			t.Errorf("unexpected thread marker at y=%d, want post %q", y, want)
+			return
+		}
+		found = true
+	}
+	if !found && want != "" {
+		t.Errorf("missing thread marker for post %s", want)
+	}
+}
+
+func TestChannelThreadMarker(t *testing.T) {
+	fake, s := startFake(t, model.CollapsedThreadsAlwaysOn)
+	onMain(func() {
+		m := NewMainWindow(s, slog.New(slog.NewTextHandler(io.Discard, nil)), "", t.TempDir())
+		defer m.Close()
+		m.chatBackground = &chatBackground{}
+		m.w.Resize(1200, 800)
+		root := openTown(t, m)
+		if root == nil {
+			return
+		}
+		f := m.feed
+		next := fake.Post(&model.Post{ChannelId: root.ChannelId, UserId: s.Me.Id, Message: "Ещё вопрос"})
+		if !waitFor(t, "new post in channel", func() bool { return f.index(next.Id) >= 0 }) {
+			return
+		}
+		checkFeedThreadMarker(t, f, "")
+		f.onAnchor(threadLink + root.Id)
+		if !waitFor(t, "thread loaded", func() bool { return m.panel.feed.Has(root.Id) }) {
+			return
+		}
+		checkFeedThreadMarker(t, f, root.Id)
+		checkFeedThreadMarker(t, m.panel.feed, "")
+		shotWidget(t, m.w, "channel-thread-marker")
+
+		// «Ответить» у сообщения без ответов, затем закрыть панель.
+		f.onAnchor(threadLink + next.Id)
+		checkFeedThreadMarker(t, f, next.Id)
+		m.panel.head.close.Click()
+		checkFeedThreadMarker(t, f, "")
+	})
+}
+
 func reactionUsers(p *model.Post, name string) int {
 	for _, g := range groupReactions(p) {
 		if g.name == name {
@@ -215,6 +276,8 @@ func testThreadsWithoutCRT(t *testing.T, fake *mmfake.Server, s *mm.Session) {
 	waitFor(t, "reply in channel", func() bool { return len(m.feed.items) == pageSize+1 })
 	waitFor(t, "reply count 4", func() bool { p := feedPost(m.feed, root.Id); return p != nil && p.ReplyCount == 4 })
 	shot(t, m, "nocrt-thread")
+	m.feed.ScrollToPost(root.Id)
+	checkFeedThreadMarker(t, m.feed, root.Id) // ответы в ленте не отмечены
 }
 
 func TestPostsOfThreadOrder(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 func (m *MainWindow) initFeeds(deps FeedDeps) {
 	watchInput()
 	m.feedDeps = deps
+	m.feedDeps.ThreadOpen = m.isThreadOpen
 	m.feeds = map[string]*Feed{}
 	m.feedStack = qt.NewQStackedWidget2()
 	m.buildTimer = qt.NewQTimer2(m.w.QObject)

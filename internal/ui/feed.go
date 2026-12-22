@@ -125,6 +125,8 @@ type FeedDeps struct {
 	// ThreadFollow — подписаны ли на тред с корнем rootID; ok=false — свёрнутых
 	// тредов нет (пункта «Подписаться на тред» тоже). nil — как ok=false.
 	ThreadFollow func(rootID string) (following, ok bool)
+	// ThreadOpen — отмечать исходное сообщение открытого треда только в ленте канала.
+	ThreadOpen func(rootID string) bool
 }
 
 // slowPost — дольше рисуется пост: в debug-лог, с размерами, без текста.
@@ -794,7 +796,7 @@ func (f *Feed) invalidate(match func(p *model.Post) bool) {
 	f.drainSoon()
 }
 
-// paintUnder — под текстом ленты: фон, подсветка строк и аватары у строк автора
+// paintUnder — под текстом ленты: фон, подсветка строк, отметка треда и аватары
 // (их нет в документе — см. postItem).
 func (f *Feed) paintUnder() {
 	lo, hi, ok := f.visibleRange()
@@ -814,24 +816,26 @@ func (f *Feed) paintUnder() {
 			continue
 		}
 		f.checkLayout(it)
-		r := f.contentRect(it)
-		if it.bg != "" {
-			if backdrop {
-				// Сплошная подсветка обрезала изгибы и отделяла «N ответов»
-				// от корня. На цветном фоне отмечаем пост в колонке аватара.
-				color := Pal().MenTx
-				if it.post.Id == f.highlight {
-					color = Pal().Acc
-				}
-				ff := tmp(it.content.FrameFormat())
-				top, bottom := int(ff.TopMargin()), int(ff.BottomMargin())
-				p.FillRect5(8, r.Y()+top, 3, max(0, r.Height()-top-bottom), qcolor(color))
-			} else {
-				p.FillRect5(0, r.Y(), w, r.Height(), qcolor(it.bg))
-			}
+		avatar := f.avatars[it.avatar]
+		open := f.d.ThreadOpen != nil && f.d.ThreadOpen(it.post.Id)
+		if avatar == nil && it.bg == "" && !open {
+			continue
 		}
-		if pm := f.avatars[it.avatar]; pm != nil {
-			p.DrawPixmap9(16, r.Y()+int(tmp(it.content.FrameFormat()).TopMargin()), pm)
+		r := f.contentRect(it)
+		ff := tmp(it.content.FrameFormat())
+		top, bottom := int(ff.TopMargin()), int(ff.BottomMargin())
+		y, h := r.Y()+top, max(0, r.Height()-top-bottom)
+		if !backdrop && it.bg != "" {
+			p.FillRect5(0, r.Y(), w, r.Height(), qcolor(it.bg))
+		} else if backdrop && it.post.Id == f.highlight {
+			// На цветном фоне отмечаем только переход по ссылке.
+			p.FillRect5(8, y, 3, h, qcolor(Pal().Acc))
+		}
+		if avatar != nil {
+			p.DrawPixmap9(16, y, avatar)
+		}
+		if open {
+			paintThreadMarker(p, w, y, h)
 		}
 	}
 }

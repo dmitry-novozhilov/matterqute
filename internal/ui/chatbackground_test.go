@@ -637,8 +637,8 @@ func checkThreadField(t *testing.T, f *Feed, where string) {
 			return
 		}
 	}
-	if got := pixel(9, y0); got != qcolor(Pal().MenTx).Rgb() {
-		t.Errorf("%s: mention marker missing beside the root", where)
+	if got := pixel(9, y0); got != want {
+		t.Errorf("%s: stripe beside the mention: %08x, want background %08x", where, got, want)
 	}
 
 	// Измеряем первую и последнюю закрашенную точку в каждом столбце:

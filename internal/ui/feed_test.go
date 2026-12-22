@@ -626,7 +626,7 @@ func TestFeedLongPosts(t *testing.T) { onMain(func() { testFeedLongPosts(t) }) }
 
 func testFeedLongPosts(t *testing.T) {
 	f := NewFeed(FeedDeps{Names: func(id string) string { return id }, Me: &model.User{Id: "me", Username: "me"}})
-	f.Widget().Resize(600, 400)
+	f.Widget().Resize(600, 500)
 	f.Widget().Show()
 	defer f.Widget().Close()
 	var b strings.Builder
@@ -634,8 +634,8 @@ func testFeedLongPosts(t *testing.T) {
 		fmt.Fprintf(&b, "строка отчёта %d\n", i)
 	}
 	posts := makePosts(1, 6)
-	posts[3].Message = b.String()
-	posts[4].AddProp("attachments", []any{map[string]any{"title": "Алерт", "text": b.String()}})
+	posts[3].Message = b.String() + "@me проверь"
+	posts[4].AddProp("attachments", []any{map[string]any{"title": "Алерт", "text": b.String() + "@me проверь"}})
 	f.SetPosts(posts, false)
 	drained(f)
 	long := f.items[3]
@@ -646,6 +646,23 @@ func testFeedLongPosts(t *testing.T) {
 	if att := f.items[4]; strings.Contains(att.html, "строка отчёта 59") || !strings.Contains(att.html, moreLink+att.post.Id) {
 		t.Errorf("long attachment text is not collapsed:\n%s", att.html)
 	}
+	hasLabel := func(it *postItem) bool {
+		c := tmp(f.doc.Find4("Показать полностью (@me упомянут)", it.content.FirstPosition()))
+		return !c.IsNull() && c.SelectionEnd() <= it.content.LastPosition()
+	}
+	for _, it := range f.items[3:5] {
+		if !hasLabel(it) {
+			t.Errorf("missing hidden mention on the expand link for %s: %s", it.post.Id, it.html)
+			continue
+		}
+		// @имя подсвечено как в сообщении, но щелчок разворачивает пост.
+		c := tmp(f.doc.Find4("@me", it.content.FirstPosition()))
+		cf := tmp(c.CharFormat())
+		fg, bg := tmp(cf.Foreground()).Color().Name(), tmp(cf.Background()).Color().Name()
+		if fg != Pal().MenTx || bg != Pal().MenBg || cf.AnchorHref() != moreLink+it.post.Id {
+			t.Errorf("expand link for %s: @me has colors %s on %s, href %q", it.post.Id, fg, bg, cf.AnchorHref())
+		}
+	}
 
 	f.ScrollToPost(long.post.Id)
 	settle()
@@ -654,7 +671,8 @@ func testFeedLongPosts(t *testing.T) {
 	f.onAnchor(moreLink + long.post.Id)
 	settle()
 	shotWidget(t, f.Widget(), "long-post-expanded")
-	if !strings.Contains(long.html, "строка отчёта 59") || !strings.Contains(long.html, lessLink+long.post.Id) {
+	if !strings.Contains(long.html, "строка отчёта 59") || !strings.Contains(long.html, lessLink+long.post.Id) ||
+		hasLabel(long) || !strings.Contains(long.html, ">@me</a>") {
 		t.Errorf("«Показать полностью» did not expand the post:\n%s", long.html)
 	}
 	if got, gotTop := f.topPost(); got != id || abs(gotTop-top) > 1 {
@@ -662,8 +680,14 @@ func testFeedLongPosts(t *testing.T) {
 	}
 	f.onAnchor(lessLink + long.post.Id)
 	settle()
-	if strings.Contains(long.html, "строка отчёта 59") || !strings.Contains(long.html, moreLink+long.post.Id) {
+	if strings.Contains(long.html, "строка отчёта 59") || !hasLabel(long) {
 		t.Error("«Свернуть» did not collapse the post back")
+	}
+	edited := long.post.Clone()
+	edited.Message = "@me проверь\n" + b.String()
+	f.Upsert(edited)
+	if !strings.Contains(long.html, ">Показать полностью</a>") || !strings.Contains(long.html, ">@me</a>") {
+		t.Errorf("mention in the visible part should only be marked in the text: %s", long.html)
 	}
 }
 

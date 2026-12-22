@@ -194,6 +194,14 @@ func insideLink(n ast.Node) bool {
 
 var entityRe = regexp.MustCompile(`@[a-zA-Z0-9][a-zA-Z0-9._-]*|~[a-z0-9][a-z0-9_-]*|:[a-zA-Z0-9_+-]+:`)
 
+// mentionName — имя из совпадения entityRe, без почтовых адресов и пунктуации в конце.
+func mentionName(value []byte, start, end int) string {
+	if value[start] != '@' || start > 0 && isWordByte(value[start-1]) {
+		return ""
+	}
+	return strings.TrimRight(string(value[start+1:end]), "._-")
+}
+
 // writeEntities пишет текст, превращая @упоминания, ~каналы и :эмодзи: в разметку.
 func (r *qtRenderer) writeEntities(w util.BufWriter, value []byte) {
 	last := 0
@@ -201,16 +209,18 @@ func (r *qtRenderer) writeEntities(w util.BufWriter, value []byte) {
 		start, end := m[0], m[1]
 		var out string
 		switch value[start] {
-		case '@', '~':
+		case '@':
+			name := mentionName(value, start, end)
+			if name == "" {
+				continue
+			}
+			end = start + 1 + len(name)
+			out = r.mention(name)
+		case '~':
 			if start > 0 && isWordByte(value[start-1]) {
-				continue // bob@example.com, a~b
+				continue // a~b
 			}
-			if value[start] == '@' {
-				end = start + len(strings.TrimRight(string(value[start:end]), "._-"))
-				out = r.mention(string(value[start+1 : end]))
-			} else {
-				out = r.channel(string(value[start+1 : end]))
-			}
+			out = r.channel(string(value[start+1 : end]))
 		case ':':
 			// Как у Mattermost: эмодзи отделён пробелами или пунктуацией,
 			// иначе «12:30:45» превратилось бы в картинку.

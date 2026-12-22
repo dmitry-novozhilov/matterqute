@@ -1957,8 +1957,9 @@ func (f *Feed) bodyHTML(p *model.Post) string {
 	}
 	long := isLong(p)
 	collapsed := long && !f.expanded[p.Id]
+	hiddenMention := false
 	if collapsed {
-		msg, atts = clipText(msg), clipAttachments(atts)
+		msg, atts, hiddenMention = clipPost(msg, atts, f.d.Me.Username)
 	}
 	var body string
 	if jumbo, ok := jumboEmoji(msg); ok {
@@ -1979,7 +1980,7 @@ func (f *Feed) bodyHTML(p *model.Post) string {
 	}
 	body += f.md.Attachments(atts, min(f.columnWidth(), attachmentMax), f.actionsHTML(p))
 	if long {
-		body += f.moreHTML(p.Id, collapsed)
+		body += f.moreHTML(p.Id, collapsed, hiddenMention)
 	}
 	return body
 }
@@ -1997,33 +1998,40 @@ func isLong(p *model.Post) bool {
 	return false
 }
 
-// clipText — длинный текст свёрнутого поста — его начало, короткий — как есть.
-func clipText(s string) string {
-	if !markdown.Long(s, longLines, longChars) {
-		return s
+// clipPost — у сообщения и вложений одна ссылка «Показать полностью».
+// Достаточно одного упоминания в любой из скрытых частей.
+func clipPost(msg string, atts []*model.MessageAttachment, username string) (string, []*model.MessageAttachment, bool) {
+	mentioned := false
+	clip := func(s string) string {
+		if !markdown.Long(s, longLines, longChars) {
+			return s
+		}
+		head, cut := markdown.Clip(s, clipLines, clipChars)
+		mentioned = mentioned || markdown.MentionsAfter(s, cut, username)
+		return head
 	}
-	return markdown.Clip(s, clipLines, clipChars)
-}
-
-// clipAttachments — вложения свёрнутого поста: длинный текст — началом.
-func clipAttachments(atts []*model.MessageAttachment) []*model.MessageAttachment {
+	msg = clip(msg)
 	out := make([]*model.MessageAttachment, len(atts))
 	for i, a := range atts {
 		c := *a
-		c.Text, c.Pretext = clipText(c.Text), clipText(c.Pretext)
+		c.Text, c.Pretext = clip(c.Text), clip(c.Pretext)
 		out[i] = &c
 	}
-	return out
+	return msg, out, mentioned
 }
 
 // moreHTML — «Показать полностью» под свёрнутым, «Свернуть» под развёрнутым.
-func (f *Feed) moreHTML(id string, collapsed bool) string {
+func (f *Feed) moreHTML(id string, collapsed, hiddenMention bool) string {
+	pal := Pal()
 	link, label := moreLink+id, "Показать полностью"
 	if !collapsed {
 		link, label = lessLink+id, "Свернуть"
+	} else if hiddenMention {
+		label += fmt.Sprintf(` (<span style="background-color:%s;color:%s">@%s</span> упомянут)`,
+			pal.MenBg, pal.MenTx, html.EscapeString(f.d.Me.Username))
 	}
 	return fmt.Sprintf(`<p style="margin-top:4px;margin-bottom:0"><a href="%s" style="font-size:13px;color:%s;font-weight:600;text-decoration:none">%s</a></p>`,
-		link, Pal().Acc, label)
+		link, pal.Acc, label)
 }
 
 // setExpanded — длинный пост развернуть или свернуть. Он растёт или

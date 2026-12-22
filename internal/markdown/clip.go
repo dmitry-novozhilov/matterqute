@@ -3,6 +3,9 @@ package markdown
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 // Long — сообщение длинное: в ленте его показываем свёрнутым (Clip), как
@@ -14,19 +17,20 @@ func Long(s string, maxLines, maxChars int) bool {
 
 // Clip — начало сообщения: не больше maxLines строк и примерно maxChars
 // символов, по границе строки; одна длинная строка — по слову, с «…».
-// Незакрытый блок кода закрывается, чтобы разметка не съела остальное.
-func Clip(s string, maxLines, maxChars int) string {
+// cut — граница в байтах исходного текста, без добавленных «…» и ограды кода.
+func Clip(s string, maxLines, maxChars int) (preview string, cut int) {
 	var out []string
 	n := 0
 	fence := ""
-	for _, l := range strings.Split(s, "\n") {
+	for l := range strings.SplitSeq(s, "\n") {
 		if len(out) >= maxLines {
 			break
 		}
 		r := utf8.RuneCountInString(l)
 		if n+r > maxChars {
 			if len(out) == 0 {
-				out = append(out, cutWords(l, maxChars)+"…")
+				head := cutWords(l, maxChars)
+				return head + "…", len(head)
 			}
 			break
 		}
@@ -41,11 +45,58 @@ func Clip(s string, maxLines, maxChars int) string {
 			}
 		}
 	}
-	res := strings.Join(out, "\n")
+	preview = strings.Join(out, "\n")
+	cut = len(preview)
 	if fence != "" {
-		res += "\n" + fence
+		preview += "\n" + fence
 	}
-	return res
+	return preview, cut
+}
+
+// MentionsAfter — за границей Clip осталось @имя (возможно, часть имени).
+// Только если там есть кандидат, разбираем исходный Markdown: код или ссылка
+// могут начаться ещё в видимой части. HTML для скрытого текста не строим.
+func MentionsAfter(s string, cut int, username string) bool {
+	if username == "" || cut >= len(s) {
+		return false
+	}
+	// Смотрим и чуть левее границы: она могла пройти внутри @имени.
+	tail := s[max(0, cut-len(username)):]
+	for {
+		_, rest, ok := strings.Cut(tail, "@")
+		if !ok || len(rest) < len(username) {
+			return false
+		}
+		if strings.EqualFold(rest[:len(username)], username) {
+			break
+		}
+		tail = rest
+	}
+
+	cut = len(mattermostWhitespace.Replace(s[:cut]))
+	source := []byte(mattermostWhitespace.Replace(s))
+	doc := plainRenderer.md.Parser().Parse(text.NewReader(source))
+	found := false
+	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		t, ok := n.(*ast.Text)
+		if !entering || !ok || t.Segment.Stop <= cut {
+			return ast.WalkContinue, nil
+		}
+		if t.IsRaw() || t.Parent().Kind() == ast.KindCodeSpan || insideLink(t) {
+			return ast.WalkContinue, nil
+		}
+		value := t.Segment.Value(source)
+		base := t.Segment.Start - t.Segment.Padding
+		for _, m := range entityRe.FindAllIndex(value, -1) {
+			name := mentionName(value, m[0], m[1])
+			if strings.EqualFold(name, username) && base+m[0]+1+len(name) > cut {
+				found = true
+				return ast.WalkStop, nil
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	return found
 }
 
 // cutWords — начало строки не длиннее max символов, по пробелу (если он есть).

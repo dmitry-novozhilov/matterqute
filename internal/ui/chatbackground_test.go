@@ -400,6 +400,8 @@ func TestChatBackdropThread(t *testing.T) {
 		if !open(m.st.Threads()[0].PostId, 4) {
 			return
 		}
+		checkThreadMarker(t, m.threadsList, 0, true)
+		shotWidget(t, m.w, "chat-background-thread-open")
 		reply := f.items[1] // ответ другого автора без подсветки упоминания
 		if m.current != threadsID || f.backdrop != &a.chatBackground || !f.backdropOn || !reply.backdropGap {
 			t.Error("thread from the list did not inherit its channel's background")
@@ -514,7 +516,7 @@ func TestChatBackdropThreadList(t *testing.T) {
 		m.w.Show()
 		m.showThreads()
 		l := m.threadsList
-		l.SetCurrentRow(1)
+		l.SetCurrentRow(1) // текущая строка Qt, но тред не открыт
 		l.SetVerticalScrollMode(qt.QAbstractItemView__ScrollPerPixel)
 		l.VerticalScrollBar().SetValue(0)
 		settle()
@@ -540,8 +542,8 @@ func TestChatBackdropThreadList(t *testing.T) {
 		if ac == bc || pixel(img, 2, y1+32) != ac || pixel(img, 2, y2+32) != bc {
 			t.Error("thread previews did not use their root authors' colors")
 		}
-		if pixel(img, 7, y1+32) != qcolor(Pal().Acc).Rgb() {
-			t.Error("selected thread lost its indicator")
+		if pixel(img, 7, y1+32) != ac || pixel(img, vp.Width()-4, y1+40) != ac {
+			t.Error("current row marked without an open thread")
 		}
 		lo, hi := y2+8, y2-8
 		for x := 2; x < vp.Width()-2; x++ {
@@ -590,8 +592,8 @@ func TestChatBackdropThreadList(t *testing.T) {
 			settle()
 			plain := grab()
 			defer free(plain)
-			if pixel(plain, 2, y1+32-dy) != qcolor(Pal().AccW).Rgb() {
-				t.Error("ordinary selected-row background was not restored")
+			if pixel(plain, 2, y1+32-dy) != qcolor(Pal().Surf).Rgb() {
+				t.Error("current row highlighted without an open thread")
 			}
 		}
 		b.settings.Disabled = true

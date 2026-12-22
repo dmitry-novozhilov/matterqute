@@ -249,5 +249,12 @@ func TestThreadLoadingFromListDuringRefresh(t *testing.T) {
 		waitFor(t, "clicked thread loaded without another click", func() bool {
 			return m.thread.rootID == next.Id && m.thread.tl.Loaded && m.panel.feed.Has(next.Id) && p.w.IsHidden()
 		})
+
+		// После перестановки и смены текущей строки отмечен только открытый тред.
+		l.SetCurrentRow(0)
+		checkThreadMarker(t, l, 0, false)
+		checkThreadMarker(t, l, 1, true)
+		m.panel.head.close.Click()
+		checkThreadMarker(t, l, 1, false)
 	})
 }

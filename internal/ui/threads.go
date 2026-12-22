@@ -137,6 +137,7 @@ func (m *MainWindow) openThreadAt(rootID, focus string) {
 	}
 	t := &threadView{rootID: rootID, tl: &store.Timeline{}, started: time.Now(), focus: focus}
 	m.thread = t
+	m.threadsList.Viewport().Update()
 	m.panel.head.set(nil, m.threadTitleHTML(t), "")
 	m.updateFollowButton()
 	m.updateThreadWindowTitle()
@@ -291,6 +292,7 @@ func (m *MainWindow) closeThread() {
 		t.cancelRequest()
 	}
 	m.thread = nil
+	m.threadsList.Viewport().Update()
 	m.panel.w.SetVisible(false)
 	m.panel.feed.SetLinkTarget("")
 	m.panel.hideProgress()
@@ -409,24 +411,32 @@ func (m *MainWindow) showThreads() {
 	}
 }
 
-// setupThreadsList — список тредов (QListWidget#threads): строки рисует
-// делегат. Без цветных полей фон выбора и разделители — QSS.
+// setupThreadsList — список тредов (QListWidget#threads). Отмечаем только
+// открытый тред: текущая строка Qt может с ним не совпадать.
 func (m *MainWindow) setupThreadsList() {
 	l := m.threadsList
 	setName(l.QObject, "threads")
 	l.SetFrameShape(qt.QFrame__NoFrame)
+	l.SetSelectionMode(qt.QAbstractItemView__NoSelection)
 	l.SetUniformItemSizes(true)
 	l.SetHorizontalScrollBarPolicy(qt.ScrollBarAlwaysOff)
 	d := qt.NewQStyledItemDelegate2(l.QObject)
 	d.OnPaint(func(super func(*qt.QPainter, *qt.QStyleOptionViewItem, *qt.QModelIndex), p *qt.QPainter, opt *qt.QStyleOptionViewItem, idx *qt.QModelIndex) {
-		noFocusFrame(opt)
 		t := m.st.Thread(threadRowID(l.ItemFromIndex(idx)))
+		open := t != nil && m.thread != nil && t.PostId == m.thread.rootID
 		if t != nil && m.chatBackground.enabled() {
 			m.paintThreadBackdrop(p, opt, idx.Row(), t.Post)
 		} else {
+			noFocusFrame(opt)
+			if open {
+				opt.SetState(opt.State() | qt.QStyle__State_Selected) // фон из QSS
+			}
 			super(p, opt, idx)
 		}
 		m.paintThreadRow(p, opt, t)
+		if open {
+			paintThreadMarker(p, tmp(opt.Rect()))
+		}
 	})
 	d.OnSizeHint(func(super func(*qt.QStyleOptionViewItem, *qt.QModelIndex) *qt.QSize, opt *qt.QStyleOptionViewItem, idx *qt.QModelIndex) *qt.QSize {
 		return tmp(qt.NewQSize2(tmp(opt.Rect()).Width(), threadRowHeight)) // Qt копирует ответ
@@ -475,7 +485,7 @@ func (m *MainWindow) refreshThreads() {
 			return
 		}
 	}
-	selected := threadRowID(l.CurrentItem())
+	current := threadRowID(l.CurrentItem())
 	l.Clear()
 	if len(threads) == 0 {
 		it := qt.NewQListWidgetItem()
@@ -487,10 +497,26 @@ func (m *MainWindow) refreshThreads() {
 		it := qt.NewQListWidgetItem()
 		it.SetData(threadIDRole, tmp(qt.NewQVariant11(t.PostId)))
 		l.AddItemWithItem(it)
-		if t.PostId == selected {
+		if t.PostId == current {
 			l.SetCurrentItem(it)
 		}
 	}
+}
+
+// paintThreadMarker — в правом поле строки, остриём к панели треда.
+func paintThreadMarker(p *qt.QPainter, r *qt.QRect) {
+	right, mid := float64(r.X()+r.Width()), float64(r.Y()+r.Height()/2)
+	path := tmp(qt.NewQPainterPath())
+	path.MoveTo2(right-12, mid-28)
+	path.LineTo2(right-4, mid)
+	path.LineTo2(right-12, mid+28)
+	pen := qpen(Pal().Acc, 3)
+	pen.SetCapStyle(qt.RoundCap)
+	pen.SetJoinStyle(qt.RoundJoin)
+	p.Save()
+	p.SetRenderHint(qt.QPainter__Antialiasing)
+	p.StrokePath(path, pen)
+	p.Restore()
 }
 
 // threadMeta — третья строка треда в списке: «N ответов · последний ЧЧ:ММ»,
@@ -506,7 +532,8 @@ func threadMeta(t *model.ThreadResponse) string {
 func (m *MainWindow) paintThreadRow(p *qt.QPainter, opt *qt.QStyleOptionViewItem, t *model.ThreadResponse) {
 	pal := Pal()
 	r := tmp(opt.Rect())
-	x, y, w := r.X()+16, r.Y(), r.Width()-32
+	const padLeft, padRight = 16, 22 // справа оставляем место для отметки открытого треда
+	x, y, w := r.X()+padLeft, r.Y(), r.Width()-padLeft-padRight
 	text := func(s string, x, y, width, h int, f *qt.QFont, color string, align qt.AlignmentFlag) int {
 		fm := tmp(qt.NewQFontMetrics(f))
 		s = fm.ElidedText(s, qt.ElideRight, width)

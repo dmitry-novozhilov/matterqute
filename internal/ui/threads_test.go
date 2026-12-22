@@ -75,6 +75,26 @@ func feedPost(f *Feed, id string) *model.Post {
 	return nil
 }
 
+func checkThreadMarker(t *testing.T, l *qt.QListWidget, row int, open bool) {
+	t.Helper()
+	settle()
+	r := tmp(l.VisualItemRect(l.Item(row)))
+	pm := l.Viewport().Grab()
+	defer free(pm)
+	img := pm.ToImage()
+	defer free(img)
+	dpr := img.DevicePixelRatio()
+	accent := qcolor(Pal().Acc).Rgb()
+	marked := func(x, y int) bool {
+		return img.Pixel(int(float64(x)*dpr), int(float64(y)*dpr)) == accent
+	}
+	right, mid := r.X()+r.Width(), r.Y()+r.Height()/2
+	if marked(r.X()+7, mid) || marked(right-10, mid-21) != open ||
+		marked(right-4, mid) != open || marked(right-10, mid+21) != open {
+		t.Errorf("unexpected thread marker on row %d (open=%v)", row, open)
+	}
+}
+
 func reactionUsers(p *model.Post, name string) int {
 	for _, g := range groupReactions(p) {
 		if g.name == name {

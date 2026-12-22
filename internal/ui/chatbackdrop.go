@@ -252,11 +252,6 @@ func (m *MainWindow) paintThreadBackdrop(p *qt.QPainter, opt *qt.QStyleOptionVie
 	edge(at(row-1), root, upper, protected(0), true)
 	edge(root, at(row+1), protected(0), lower, false)
 	b.paintTexture(p, 0, 0, w, h, row*threadRowHeight)
-
-	if opt.State()&qt.QStyle__State_Selected != 0 {
-		// Не закрашиваем цвет автора и фигурные стыки фоном выбора.
-		p.FillRect5(6, 10, 3, h-22, qcolor(Pal().Acc))
-	}
 }
 
 func blankChatRow(y float64, w int) chatbg.Row {

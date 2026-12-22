@@ -1,4 +1,5 @@
 /matterqute
+/matterqute-mcp
 *.test
 *.out
 *.log

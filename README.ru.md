@@ -60,14 +60,14 @@ go build ./cmd/matterqute   # первая сборка — около 10 мин
 make install-mcp
 ```
 
-По умолчанию бинарник устанавливается в `~/.local/bin`. Для другого каталога: `make install-mcp GOBIN=/абсолютный/путь`.
+По умолчанию `make install-mcp` выбирает первый доступный для записи каталог из `PATH` и не учитывает `GOBIN`. Чтобы указать каталог явно, выполни `make install-mcp BINDIR="$HOME/.local/bin"`.
 
-В `~/.config/opencode/opencode.jsonc` (OpenCode V2) добавь запись в `mcp.servers`. Подставь свой путь к бинарнику и адрес сервера:
+В `~/.config/opencode/opencode.jsonc` (OpenCode V2) добавь запись в `mcp.servers`. Подставь адрес своего сервера. Если `matterqute-mcp` нет в `PATH` процесса OpenCode, укажи абсолютный путь к бинарнику:
 
 ```jsonc
 "mattermost": {
   "type": "local",
-  "command": ["/home/me/.local/bin/matterqute-mcp", "--server", "https://chat.example.com"]
+  "command": ["matterqute-mcp", "--server", "https://chat.example.com"]
 }
 ```
 

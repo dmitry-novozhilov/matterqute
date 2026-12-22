@@ -60,14 +60,14 @@ The fonts (IBM Plex Sans, PT Mono, Noto Color Emoji) are embedded in the binary,
 make install-mcp
 ```
 
-This installs the binary in `~/.local/bin` by default. To install elsewhere, run `make install-mcp GOBIN=/absolute/path`.
+By default, `make install-mcp` selects the first writable directory in `PATH` and ignores `GOBIN`. To choose the directory explicitly, run `make install-mcp BINDIR="$HOME/.local/bin"`.
 
-In `~/.config/opencode/opencode.jsonc` (OpenCode V2), add this entry under `mcp.servers`. Replace the executable path and server URL with your own:
+In `~/.config/opencode/opencode.jsonc` (OpenCode V2), add this entry under `mcp.servers`. Replace the server URL with your own. If `matterqute-mcp` is not in the OpenCode process's `PATH`, use its absolute path:
 
 ```jsonc
 "mattermost": {
   "type": "local",
-  "command": ["/home/me/.local/bin/matterqute-mcp", "--server", "https://chat.example.com"]
+  "command": ["matterqute-mcp", "--server", "https://chat.example.com"]
 }
 ```
 

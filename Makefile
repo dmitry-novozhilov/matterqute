@@ -1,5 +1,5 @@
 # make build — бинарь ./matterqute с версией из git describe (в «О программе»).
-# make install-mcp — установить matterqute-mcp в ~/.local/bin (или GOBIN).
+# make install-mcp — установить matterqute-mcp в первый доступный для записи каталог PATH (или BINDIR).
 # make release — следующий тег vX.Y.Z и push ветки с тегом: GitHub Actions
 # соберёт сборки и создаст релиз (.github/workflows/release.yml, заметки —
 # из заголовков коммитов). По умолчанию растёт патч; BUMP=minor или
@@ -11,7 +11,6 @@
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null)
 LDFLAGS := -X matterqute/internal/ui.Version=$(VERSION)
-GOBIN ?= $(HOME)/.local/bin
 
 BUMP ?= patch
 LAST := $(or $(shell git tag --list 'v*' --sort=-v:refname | head -n 1),v0.0.0)
@@ -29,8 +28,20 @@ endif
 build:
 	go build -ldflags "$(LDFLAGS)" -o matterqute ./cmd/matterqute
 
+# Только абсолютные пути. Если каталог ещё не создан, проверяем ближайшего
+# существующего родителя: например, в свежем HOME может не быть даже .local.
+install-mcp: export BINDIR ?= $(shell set -f; IFS=:; for d in $$PATH; do \
+	case "$$d" in (/*) ;; (*) continue ;; esac; \
+	p=$$d; \
+	while [ ! -e "$$p" ] && [ ! -L "$$p" ]; do p=$${p%/*}; p=$${p:-/}; done; \
+	if [ -d "$$p" ] && [ -w "$$p" ] && [ -x "$$p" ]; then printf '%s\n' "$$d"; break; fi; \
+done)
 install-mcp:
-	GOBIN="$(GOBIN)" go install ./cmd/matterqute-mcp
+	@test -n "$$BINDIR" || { echo "Нет доступного для записи каталога в PATH=$$PATH. Укажите BINDIR." >&2; exit 1; }
+	CGO_ENABLED=0 go build -o matterqute-mcp ./cmd/matterqute-mcp
+	@mkdir -p "$$BINDIR"
+	@install -m 0755 matterqute-mcp "$$BINDIR/"
+	@printf 'Установлен %s/matterqute-mcp\n' "$$BINDIR"
 
 test:
 	go test ./...

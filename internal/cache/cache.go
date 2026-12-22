@@ -296,6 +296,30 @@ func (c *Cache) FetchFile(ctx context.Context, fi *model.FileInfo) (string, erro
 	})
 }
 
+// FetchTextCopy — рабочая копия вложения для текстового редактора. Оставляем
+// расширение .txt даже у скриптов и ярлыков. При повторном открытии не
+// затираем правки, а «Сохранить…» по-прежнему берёт оригинал из FetchFile.
+func (c *Cache) FetchTextCopy(ctx context.Context, fi *model.FileInfo) (string, error) {
+	path, err := c.FetchFile(ctx, fi)
+	if err != nil {
+		return "", err
+	}
+	return c.do("text:"+fi.Id, func() (string, error) {
+		dest := path + ".txt"
+		if _, err := os.Stat(dest); err == nil {
+			return dest, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		src, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer src.Close()
+		return c.saveFrom(dest, src)
+	})
+}
+
 // SafeName — имя файла от сервера, пригодное для диска: без каталогов,
 // управляющих символов и ведущих точек; пустое заменяется на fallback.
 func SafeName(name, fallback string) string {

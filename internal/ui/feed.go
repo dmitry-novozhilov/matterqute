@@ -57,6 +57,7 @@ const (
 	reactMenuLink = "mm-react-menu:" // mm-react-menu:<post> — меню быстрых реакций
 	threadLink    = "mm-thread:"     // mm-thread:<корень>
 	openLink      = "mm-open:"       // mm-open:<файл>
+	textLink      = "mm-text:"       // mm-text:<файл> — в текстовом редакторе
 	saveLink      = "mm-save:"       // mm-save:<файл>
 	imageLink     = "mm-img:"        // mm-img:<файл> — картинка целиком
 	linkImageLink = "mm-linkimg:"    // mm-linkimg:<пост>:<N> — N-я картинка по ссылке в посте
@@ -277,6 +278,7 @@ type Feed struct {
 	// позиции; back — вернуть позицию и «играл ли», когда окно закроют.
 	OnFullscreenVideo func(fi *model.FileInfo, p *model.Post, path string, pos int64, playing bool, back func(pos int64, playing bool))
 	OnOpenFile        func(fi *model.FileInfo)
+	OnOpenText        func(fi *model.FileInfo)
 	OnOpenImage       func(p *model.Post, key string) // клик по картинке: key — id файла или «link:N»
 	OnCopyImage       func(p *model.Post, key string) // «Копировать картинку» у картинки под курсором; key — как у OnOpenImage
 	OnSaveFile        func(fi *model.FileInfo)
@@ -2109,12 +2111,12 @@ func (f *Feed) filesHTML(p *model.Post) string {
 				imageLink, fi.Id, f.previewSrc(fi, w, h), w, h, html.EscapeString(fi.Name+" — открыть"))
 			continue
 		}
-		actions := fmt.Sprintf(`<a href="%s%s" style="color:%s">Сохранить…</a>`, saveLink, fi.Id, pal.Acc)
-		if canOpen(fi) {
-			actions = fmt.Sprintf(`<a href="%s%s" style="color:%s">Открыть</a> · `, openLink, fi.Id, pal.Acc) + actions
-		} else {
-			actions += fmt.Sprintf(` <span style="font-size:12px;color:%s">· тип небезопасен для открытия</span>`, pal.Tx2)
+		link, label := openLink, "Открыть"
+		if !canOpen(fi) {
+			link, label = textLink, "Открыть как текст"
 		}
+		actions := fmt.Sprintf(`<a href="%s%s" style="color:%s">%s</a> · <a href="%s%s" style="color:%s">Сохранить…</a>`,
+			link, fi.Id, pal.Acc, label, saveLink, fi.Id, pal.Acc)
 		fmt.Fprintf(&b, `<table cellspacing="0" cellpadding="0" style="margin-top:6px"><tr><td bgcolor="%s" style="padding-top:8px;padding-bottom:8px;padding-left:10px;padding-right:14px">`+
 			`<img src="%s" width="20" height="20">&nbsp;<b>%s</b><span style="font-size:12px;color:%s">&nbsp;&nbsp;%s</span><br>%s</td></tr></table>`,
 			pal.Surf2, f.iconSrc("file-text", pal.Tx2, 20), html.EscapeString(fi.Name), pal.Tx2, html.EscapeString(fileKind(fi)), actions)
@@ -2526,6 +2528,10 @@ func (f *Feed) onAnchor(link string) {
 	case strings.HasPrefix(link, openLink):
 		if fi := f.file(strings.TrimPrefix(link, openLink)); fi != nil && f.OnOpenFile != nil {
 			f.OnOpenFile(fi)
+		}
+	case strings.HasPrefix(link, textLink):
+		if fi := f.file(strings.TrimPrefix(link, textLink)); fi != nil && f.OnOpenText != nil {
+			f.OnOpenText(fi)
 		}
 	case strings.HasPrefix(link, imageLink):
 		if fi, p := f.fileAndPost(strings.TrimPrefix(link, imageLink)); fi != nil && f.OnOpenImage != nil {

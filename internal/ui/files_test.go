@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -129,7 +130,8 @@ func testFilesAndMarkdown(t *testing.T, fake *mmfake.Server, s *mm.Session, uplo
 	waitFor(t, "post with file", func() bool {
 		for _, it := range m.feed.items {
 			if it.post.Metadata != nil && len(it.post.Metadata.Files) == 1 && it.post.Metadata.Files[0].Name == "заметки.txt" {
-				return strings.Contains(it.html, saveLink+it.post.Metadata.Files[0].Id)
+				id := it.post.Metadata.Files[0].Id
+				return strings.Contains(it.html, saveLink+id) && strings.Contains(it.html, openLink+id) && !strings.Contains(it.html, textLink+id)
 			}
 		}
 		return false
@@ -220,6 +222,69 @@ func testFilesAndMarkdown(t *testing.T, fake *mmfake.Server, s *mm.Session, uplo
 	fake.Post(hook)
 	waitFor(t, "integration icon on disk", func() bool { return m.assets.Icon(iconURL) != "" })
 	shot(t, m, "integration-icon")
+}
+
+// Путь от ссылки ленты и щелчка в списке файлов до редактора. Вместо
+// настоящего рабочего стола — две команды, которые проверяют аргументы.
+func TestOpenAsText(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("EDITOR_ARGS", filepath.Join(dir, "args"))
+	for name, script := range map[string]string{
+		"xdg-mime":   `[ "$*" = "query default text/plain" ] && echo editor.desktop`,
+		"gtk-launch": `[ "$#" = 2 ] && [ "$1" = editor.desktop ] && printf '%s' "$2" > "$EDITOR_ARGS"`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake, s := startFake(t, model.CollapsedThreadsAlwaysOn)
+	onMain(func() {
+		m := NewMainWindow(s, slog.New(slog.NewTextHandler(io.Discard, nil)), "", dir)
+		defer m.Close()
+		if openTown(t, m) == nil {
+			return
+		}
+		const sql = "select 1;\n"
+		up, _, err := s.Client.UploadFile(t.Context(), []byte(sql), m.current, "запрос 1 & 2.sql")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		fi := up.FileInfos[0]
+		p := fake.Post(&model.Post{ChannelId: m.current, UserId: s.Me.Id, FileIds: []string{fi.Id}})
+		if !waitFor(t, "SQL attachment", func() bool { return m.feed.index(p.Id) >= 0 }) {
+			return
+		}
+		html := m.feed.items[m.feed.index(p.Id)].html
+		if !strings.Contains(html, textLink+fi.Id) || !strings.Contains(html, "Открыть как текст") ||
+			!strings.Contains(html, saveLink+fi.Id) || strings.Contains(html, openLink+fi.Id) {
+			t.Errorf("SQL attachment actions: %s", html)
+		}
+		shot(t, m, "open-as-text")
+		check := func() {
+			args := os.Getenv("EDITOR_ARGS")
+			want := m.assets.c.FilePath(fi) + ".txt"
+			if !waitFor(t, "editor with "+want, func() bool {
+				path, err := os.ReadFile(args)
+				return err == nil && string(path) == want
+			}) {
+				return
+			}
+			if b, err := os.ReadFile(want); err != nil || string(b) != sql {
+				t.Errorf("editor file %q: %q, %v", want, b, err)
+			}
+			os.Remove(args)
+		}
+		m.feed.view.AnchorClicked(tmp(qt.NewQUrl3(textLink + fi.Id)))
+		check()
+		m.files.fl.fill([]*model.FileInfo{fi})
+		m.files.list.ItemClicked(m.files.list.Item(0))
+		check()
+	})
 }
 
 func TestFitSizeAndCanOpen(t *testing.T) {

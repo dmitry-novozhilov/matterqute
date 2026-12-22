@@ -113,6 +113,38 @@ func TestFiles(t *testing.T) {
 	}
 }
 
+func TestFetchTextCopy(t *testing.T) {
+	c, s, _ := newCache(t)
+	const original = "#!/bin/sh\necho hi\n"
+	fi := upload(t, s, "run.sh", []byte(original))
+	copyPath, err := c.FetchTextCopy(t.Context(), fi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copyPath != c.FilePath(fi)+".txt" {
+		t.Fatalf("text copy %q, original %q", copyPath, c.FilePath(fi))
+	}
+	if b, err := os.ReadFile(copyPath); err != nil || string(b) != original {
+		t.Fatalf("text copy: %q, %v", b, err)
+	}
+	// Правки в редакторе не меняют скачанный файл, даже если размер тот же.
+	edited := strings.Replace(original, "hi", "ok", 1)
+	if err := os.WriteFile(copyPath, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := c.FetchTextCopy(t.Context(), fi); err != nil || p != copyPath {
+		t.Fatalf("second open: %q, %v", p, err)
+	}
+	for path, want := range map[string]string{copyPath: edited, c.FilePath(fi): original} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != want {
+			t.Errorf("%q: got %q, %v; want %q", path, b, err, want)
+		}
+	}
+	if _, err := c.FetchTextCopy(t.Context(), &model.FileInfo{Id: "../x", Name: "bad.sql"}); err == nil {
+		t.Error("accepted invalid id for text copy")
+	}
+}
+
 func TestSafeName(t *testing.T) {
 	for in, want := range map[string]string{
 		"отчёт.pdf":          "отчёт.pdf",

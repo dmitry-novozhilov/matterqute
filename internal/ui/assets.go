@@ -14,6 +14,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 
 	"matterqute/internal/cache"
+	"matterqute/internal/desktop"
 )
 
 // Assets — картинки и файлы сервера для UI. Отдаёт то, что уже на диске, и
@@ -95,13 +96,28 @@ func (a *Assets) WantIcon(rawURL string, done func()) {
 	})
 }
 
+const downloadTimeout = 10 * time.Minute
+
 // Download качает вложение целиком; done получает путь на диске.
 func (a *Assets) Download(fi *model.FileInfo, done func(path string, err error)) {
 	a.jobs.Go(func() {
-		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+		ctx, cancel := context.WithTimeout(a.ctx, downloadTimeout)
 		defer cancel()
 		path, err := a.c.FetchFile(ctx, fi)
 		a.ui(func() { done(path, err) })
+	})
+}
+
+// OpenText передаёт редактору отдельную копию, а не оригинал из кэша.
+func (a *Assets) OpenText(fi *model.FileInfo, done func(error)) {
+	a.jobs.Go(func() {
+		ctx, cancel := context.WithTimeout(a.ctx, downloadTimeout)
+		defer cancel()
+		path, err := a.c.FetchTextCopy(ctx, fi)
+		if err == nil {
+			err = desktop.OpenText(ctx, path)
+		}
+		a.ui(func() { done(err) })
 	})
 }
 
@@ -168,8 +184,8 @@ func isImage(fi *model.FileInfo) bool {
 	return fi.HasPreviewImage || strings.HasPrefix(fi.MimeType, "image/") && fi.MimeType != "image/svg+xml"
 }
 
-// Открывать системным приложением можно только то, что не исполняется:
-// .desktop, скрипты, HTML и SVG (со скриптами внутри) — только «Сохранить».
+// Обработчик по расширению — только для разрешённых типов. Для остальных
+// файлов (скрипты, HTML, .desktop и т. п.) есть «Открыть как текст».
 var openableExts = map[string]bool{
 	"png": true, "jpg": true, "jpeg": true, "gif": true, "webp": true, "bmp": true, "tif": true, "tiff": true,
 	"pdf": true, "txt": true, "log": true, "md": true, "csv": true, "json": true, "yaml": true, "yml": true,

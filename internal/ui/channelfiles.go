@@ -86,7 +86,11 @@ func (m *MainWindow) newFileList(where bool) *fileList {
 		}
 		menu := qt.NewQMenu(l.QWidget)
 		defer menu.DeleteLater()
-		items := []menuItem{{title: "Открыть", do: func() { m.openChannelFile(fi) }}}
+		title := "Открыть"
+		if openChannelFileAsText(fi) {
+			title = "Открыть как текст"
+		}
+		items := []menuItem{{title: title, do: func() { m.openChannelFile(fi) }}}
 		if isImage(fi) && !isVideo(fi) {
 			items = append(items, menuItem{title: "Копировать картинку", do: func() { m.copyImageItem(viewerItem{key: fi.Id, name: fi.Name, fi: fi}) }})
 		}
@@ -293,13 +297,21 @@ func (fp *filesPanel) fill(files []*model.FileInfo) {
 	}
 }
 
+// У картинок и роликов в ленте своё превью вместо блока файла.
+func openChannelFileAsText(fi *model.FileInfo) bool {
+	return !isImage(fi) && !isVideo(fi) && !canOpen(fi)
+}
+
 // openChannelFile — картинку — в просмотре, остальное — как вложение в ленте.
 func (m *MainWindow) openChannelFile(fi *model.FileInfo) {
-	if isImage(fi) && !isVideo(fi) {
+	switch {
+	case isImage(fi) && !isVideo(fi):
 		m.openImage(&model.Post{Id: fi.PostId, ChannelId: fi.ChannelId, Metadata: &model.PostMetadata{Files: []*model.FileInfo{fi}}}, fi.Id)
-		return
+	case openChannelFileAsText(fi):
+		m.openText(fi)
+	default:
+		m.openFile(fi)
 	}
-	m.openFile(fi)
 }
 
 // filesChanged — в канал пришло сообщение с файлами: открытый список — заново.

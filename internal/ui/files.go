@@ -26,6 +26,7 @@ func (m *MainWindow) wireFeed(f *Feed) {
 	f.OnIntegration = m.showIntegrationCard
 	f.OnFullscreenVideo = m.fullscreenVideo
 	f.OnOpenFile = m.openFile
+	f.OnOpenText = m.openText
 	f.OnOpenImage = m.openImage
 	f.OnCopyImage = m.copyImage
 	f.OnSaveFile = m.saveFile
@@ -109,8 +110,7 @@ func (m *MainWindow) handleLink(link string) {
 	}
 }
 
-// openFile скачивает вложение и открывает системным приложением; то, что
-// может исполниться, только сохраняем.
+// openFile ещё раз проверяет тип перед передачей файла системному обработчику.
 func (m *MainWindow) openFile(fi *model.FileInfo) {
 	if !canOpen(fi) {
 		m.saveFile(fi)
@@ -126,6 +126,17 @@ func (m *MainWindow) openFile(fi *model.FileInfo) {
 		if !qt.QDesktopServices_OpenUrl(qt.QUrl_FromLocalFile(path)) {
 			m.fail("open file", fmt.Errorf("no application to open %s", path))
 		}
+	})
+}
+
+func (m *MainWindow) openText(fi *model.FileInfo) {
+	m.message("Открываем в текстовом редакторе: " + fi.Name + "…")
+	m.assets.OpenText(fi, func(err error) {
+		if err != nil {
+			m.fail("open as text", fmt.Errorf("Не удалось открыть %q в текстовом редакторе: %w", truncate(fi.Name, 200), err))
+			return
+		}
+		m.message("")
 	})
 }
 

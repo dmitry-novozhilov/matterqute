@@ -137,6 +137,7 @@ type qtRenderer struct {
 func (r *qtRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindText, r.text)
 	reg.Register(ast.KindParagraph, r.paragraph)
+	reg.Register(east.KindStrikethrough, r.strikethrough)
 	reg.Register(ast.KindCodeSpan, r.codeSpan)
 	reg.Register(ast.KindFencedCodeBlock, r.codeBlock)
 	reg.Register(ast.KindCodeBlock, r.codeBlock)
@@ -152,13 +153,33 @@ func (r *qtRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(east.KindTaskCheckBox, r.taskCheckBox)
 }
 
-// paragraph: у <p> в Qt большие поля по умолчанию; между абзацами — небольшой отступ.
-func (r *qtRenderer) paragraph(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+// Qt rich text понимает <s>, но не <del>, который выдаёт goldmark.
+func (r *qtRenderer) strikethrough(w util.BufWriter, _ []byte, _ ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		w.WriteString("<s>")
+	} else {
+		w.WriteString("</s>")
+	}
+	return ast.WalkContinue, nil
+}
+
+// Пустые строки между абзацами и перед цитатой — высотой в строку
+// текущего шрифта, как в редакторе. Первый перенос даёт сам </p>.
+func (r *qtRenderer) paragraph(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
 	if !entering {
+		if next := n.NextSibling(); next != nil && (next.Kind() == ast.KindParagraph || next.Kind() == ast.KindBlockquote) {
+			lines := n.Lines()
+			end := lines.At(lines.Len() - 1).Stop
+			if start := next.Pos(); start > end {
+				for range bytes.Count(source[end:start], []byte("\n")) - 1 {
+					w.WriteString("<br>")
+				}
+			}
+		}
 		w.WriteString("</p>\n")
 		return ast.WalkContinue, nil
 	}
-	if n.PreviousSibling() != nil {
+	if prev := n.PreviousSibling(); prev != nil && prev.Kind() != ast.KindParagraph {
 		w.WriteString(`<p style="margin-top:6px;margin-bottom:0">`)
 	} else {
 		w.WriteString(`<p style="margin:0">`)
@@ -526,10 +547,14 @@ func (r *qtRenderer) image(w util.BufWriter, source []byte, node ast.Node, enter
 }
 
 // blockquote — полоса 3 px отдельной ячейкой: рамки у абзаца Qt не рисует.
-func (r *qtRenderer) blockquote(w util.BufWriter, _ []byte, _ ast.Node, entering bool) (ast.WalkStatus, error) {
+func (r *qtRenderer) blockquote(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
 	p := r.o.Palette
 	if entering {
-		fmt.Fprintf(w, `<table cellspacing="0" cellpadding="0" style="margin-top:4px;margin-bottom:4px"><tr><td width="3" bgcolor="%s"></td><td style="padding-left:10px;padding-right:10px;color:%s">`+"\n", p.Line2, p.Tx2)
+		top := 4
+		if prev := n.PreviousSibling(); prev != nil && prev.Kind() == ast.KindParagraph && n.HasBlankPreviousLines() {
+			top = 0
+		}
+		fmt.Fprintf(w, `<table cellspacing="0" cellpadding="0" style="margin-top:%dpx;margin-bottom:4px"><tr><td width="3" bgcolor="%s"></td><td style="padding-left:10px;padding-right:10px;color:%s">`+"\n", top, p.Line2, p.Tx2)
 	} else {
 		w.WriteString("</td></tr></table>\n")
 	}

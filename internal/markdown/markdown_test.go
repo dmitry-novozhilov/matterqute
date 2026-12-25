@@ -29,7 +29,8 @@ func TestRender(t *testing.T) {
 		not      []string // чего быть не должно
 	}{
 		{"custom emoji as a document resource", "ура :dance:", []string{`<img src="emoji:dance" width="20" height="20" title=":dance:">`}, []string{"file://"}},
-		{"emphasis", "**жир** _курсив_ ~~зачёрк~~", []string{"<strong>жир</strong>", "<em>курсив</em>", "<del>зачёрк</del>"}, nil},
+		{"emphasis", "**жир** _курсив_ ~~зачёрк~~", []string{"<strong>жир</strong>", "<em>курсив</em>", "<s>зачёрк</s>"}, nil},
+		{"nested strikethrough", "~~**было**~~ стало", []string{"<s><strong>было</strong></s> стало"}, nil},
 		{"hard wraps", "строка1\nстрока2", []string{"строка1<br>", "строка2"}, nil},
 		{"raw html is text", "<script>alert(1)</script> и <b>x</b>", []string{"&lt;script&gt;", "&lt;b&gt;x&lt;/b&gt;"}, []string{"<script>", "<b>x"}},
 		{"html block is text", "<div>\nhi\n</div>", []string{"&lt;div&gt;<br>hi<br>&lt;/div&gt;"}, []string{"<div>"}},
@@ -66,7 +67,10 @@ func TestRender(t *testing.T) {
 		{"task list", "- [x] готово\n- [ ] нет", []string{"☑ готово", "☐ нет"}, []string{"<input"}},
 		{"blockquote", "> цитата", []string{`<td width="3" bgcolor="#bcb6b0"></td>`, "цитата"}, []string{"<blockquote"}},
 		{"heading", "### Релиз", []string{`<p style="font-size:15px;font-weight:600;margin-top:4px;margin-bottom:2px">Релиз</p>`}, []string{"<h3"}},
-		{"paragraphs", "раз\n\nдва", []string{`<p style="margin:0">раз</p>`, `<p style="margin-top:6px;margin-bottom:0">два</p>`}, nil},
+		{"paragraphs", "раз\n\nдва", []string{`<p style="margin:0">раз<br></p>`, `<p style="margin:0">два</p>`}, nil},
+		{"multiple blank lines", "раз\n \n\nдва", []string{"раз<br><br></p>"}, nil},
+		{"blank lines before and inside quote", "раз\n\n> два\n>\n> три", []string{"раз<br></p>", "два<br></p>", "три</p>"}, nil},
+		{"quote without blank line", "раз\n> два", []string{"раз</p>", "два</p>"}, []string{"<br>"}},
 	} {
 		got := r.Render(c.in)
 		for _, w := range c.want {

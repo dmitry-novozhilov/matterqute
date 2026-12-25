@@ -73,6 +73,61 @@ func makePosts(from, n int) []*model.Post {
 	return out
 }
 
+func TestFeedStrikethrough(t *testing.T) {
+	onMain(func() {
+		f := NewFeed(FeedDeps{Names: func(id string) string { return id }, Me: &model.User{Id: "me"}})
+		defer f.Widget().Close()
+		posts := makePosts(1, 1)
+		posts[0].Message = "До ~~старый текст~~ после"
+		f.SetPosts(posts, false)
+		for _, tc := range []struct {
+			text   string
+			strike bool
+		}{{"До", false}, {"старый текст", true}, {"после", false}} {
+			cur := tmp(f.doc.Find(tc.text))
+			if cur.IsNull() {
+				t.Errorf("в ленте нет %q: %q", tc.text, f.doc.ToPlainText())
+			} else if got := tmp(cur.CharFormat()).FontStrikeOut(); got != tc.strike {
+				t.Errorf("%q: зачёркивание = %t, ожидалось %t", tc.text, got, tc.strike)
+			}
+		}
+	})
+}
+
+func TestFeedParagraphSpacing(t *testing.T) {
+	onMain(func() {
+		f := NewFeed(FeedDeps{Names: func(id string) string { return id }, Me: &model.User{Id: "me"}})
+		defer f.Widget().Close()
+		f.Widget().Resize(700, 400)
+		f.Widget().Show()
+		posts := makePosts(1, 1)
+		posts[0].Message = "раз\nдва\n\nтри\n\n> четыре\n>\n> пять\n> шесть"
+		f.SetPosts(posts, false)
+
+		c := NewComposer()
+		defer c.w.Close()
+		defer c.dispose()
+		c.w.Resize(700, 400)
+		c.w.Show()
+		c.StartEdit(posts[0].Id, "", markdown.ToBlocks(posts[0].Message))
+		settle()
+
+		var prevFeed, prevEdit int
+		for i, word := range []string{"раз", "два", "три", "четыре", "пять", "шесть"} {
+			a, b := tmp(f.doc.Find(word)), tmp(c.edit.Document().Find(word))
+			if a.IsNull() || b.IsNull() {
+				t.Errorf("не найдено %q: лента %q, поле %q", word, f.doc.ToPlainText(), c.edit.ToPlainText())
+				return
+			}
+			y, editY := tmp(f.cursorRect(a)).Top(), tmp(c.edit.CursorRect(b)).Top()
+			if i > 0 && y-prevFeed != editY-prevEdit {
+				t.Errorf("интервал перед %q: в ленте %d, при правке %d", word, y-prevFeed, editY-prevEdit)
+			}
+			prevFeed, prevEdit = y, editY
+		}
+	})
+}
+
 func TestFeedFencedCodeAfterText(t *testing.T) {
 	onMain(func() {
 		const cmd = "ls tmp/rtb/queue_fail/*/adx_spy*.srl tmp/rtb/queue_fail/dead/adx_spy*.srl"

@@ -138,26 +138,12 @@ func (s *Server) setUnread(w http.ResponseWriter, r *http.Request, me *model.Use
 func (s *Server) threadSetUnread(w http.ResponseWriter, r *http.Request, me *model.User) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	id, p := r.PathValue("thid"), s.post(r.PathValue("pid"))
-	m := s.followers[id][me.Id]
-	if m == nil || p == nil {
+	p := s.post(r.PathValue("pid"))
+	if p == nil || p.RootId != r.PathValue("thid") {
 		s.fail(w, http.StatusNotFound, "app.thread.get_membership_for_user.app_error")
 		return
 	}
-	root := s.post(id)
-	m.unreadReplies, m.unreadMentions = 0, 0
-	for _, q := range s.posts[root.ChannelId] {
-		if q.RootId == id && q.CreateAt >= p.CreateAt {
-			m.unreadReplies++
-		}
-	}
-	ev := model.NewWebSocketEvent(model.WebsocketEventThreadReadChanged, r.PathValue("tid"), "", me.Id, nil, "")
-	ev.Add("thread_id", id)
-	ev.Add("timestamp", p.CreateAt-1)
-	ev.Add("unread_mentions", m.unreadMentions)
-	ev.Add("unread_replies", m.unreadReplies)
-	s.sendTo(me.Id, ev)
-	s.json(w, s.threadFor(id, me.Id))
+	s.setThreadRead(w, r, me, p.CreateAt-1)
 }
 
 // setReminder — POST /users/{uid}/posts/{pid}/reminder: напомнить о посте

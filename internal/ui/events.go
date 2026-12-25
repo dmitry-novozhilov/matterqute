@@ -109,6 +109,7 @@ func (m *MainWindow) decodeEvent(ev *model.WebSocketEvent) (func(), error) {
 			return nil, fmt.Errorf("thread %s: %w", truncate(raw, 200), err)
 		}
 		return func() {
+			m.keepThreadRead(&t)
 			m.st.ApplyThread(&t)
 			m.withUsers(threadPostAuthors([]*model.ThreadResponse{&t}), m.refreshThreads)
 		}, nil
@@ -119,12 +120,11 @@ func (m *MainWindow) decodeEvent(ev *model.WebSocketEvent) (func(), error) {
 			// Все треды команды отмечены прочитанными в другом клиенте.
 			return m.reloadSidebar, nil
 		}
+		ts, _ := data["timestamp"].(float64)
 		replies, _ := data["unread_replies"].(float64)
 		mentions, _ := data["unread_mentions"].(float64)
 		return func() {
-			if m.st.ApplyThreadRead(id, int64(replies), int64(mentions)) {
-				m.refreshThreads()
-			}
+			m.threadReadChanged(id, int64(ts), int64(replies), int64(mentions))
 		}, nil
 
 	case model.WebsocketEventThreadFollowChanged:

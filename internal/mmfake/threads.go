@@ -12,6 +12,7 @@ import (
 
 // threadMember — подписка пользователя на тред.
 type threadMember struct {
+	lastViewed     int64
 	unreadReplies  int64
 	unreadMentions int64
 }
@@ -70,7 +71,7 @@ func (s *Server) threadFor(rootID, userID string) *model.ThreadResponse {
 	}
 	return &model.ThreadResponse{
 		PostId: root.Id, ReplyCount: root.ReplyCount, LastReplyAt: root.LastReplyAt,
-		Participants: participants, Post: root,
+		Participants: participants, Post: root, LastViewedAt: m.lastViewed,
 		UnreadReplies: m.unreadReplies, UnreadMentions: m.unreadMentions,
 	}
 }
@@ -204,19 +205,36 @@ func (s *Server) userThreads(w http.ResponseWriter, r *http.Request, me *model.U
 func (s *Server) threadRead(w http.ResponseWriter, r *http.Request, me *model.User) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ts, _ := strconv.ParseInt(r.PathValue("ts"), 10, 64)
+	s.setThreadRead(w, r, me, ts)
+}
+
+// setThreadRead — обе команды меняют границу прочитанного. В Mattermost
+// ответы считаются строго после неё, упоминания — начиная с неё.
+func (s *Server) setThreadRead(w http.ResponseWriter, r *http.Request, me *model.User, ts int64) {
 	id := r.PathValue("thid")
-	m := s.followers[id][me.Id]
-	if m == nil {
+	root, m := s.post(id), s.followers[id][me.Id]
+	if root == nil || m == nil {
 		s.fail(w, http.StatusNotFound, "app.thread.get_membership_for_user.app_error")
 		return
 	}
-	m.unreadReplies, m.unreadMentions = 0, 0
-	ts, _ := strconv.ParseInt(r.PathValue("ts"), 10, 64)
+	m.lastViewed, m.unreadReplies, m.unreadMentions = ts, 0, 0
+	for _, p := range s.posts[root.ChannelId] {
+		if p.RootId != id || p.DeleteAt != 0 || p.CreateAt < ts {
+			continue
+		}
+		if p.CreateAt > ts {
+			m.unreadReplies++
+		}
+		if slices.Contains(s.mentionedIn(p), me.Id) {
+			m.unreadMentions++
+		}
+	}
 	ev := model.NewWebSocketEvent(model.WebsocketEventThreadReadChanged, r.PathValue("tid"), "", me.Id, nil, "")
 	ev.Add("thread_id", id)
 	ev.Add("timestamp", ts)
-	ev.Add("unread_mentions", 0)
-	ev.Add("unread_replies", 0)
+	ev.Add("unread_mentions", m.unreadMentions)
+	ev.Add("unread_replies", m.unreadReplies)
 	s.sendTo(me.Id, ev)
 	s.json(w, s.threadFor(id, me.Id))
 }

@@ -39,6 +39,7 @@ func (m *MainWindow) followThread(rootID, channelID string, on bool) {
 				return
 			}
 			if on && th != nil {
+				m.keepThreadRead(th)
 				m.st.ApplyThread(th)
 				m.withUsers(threadPostAuthors([]*model.ThreadResponse{th}), m.refreshThreads)
 			} else if !on {

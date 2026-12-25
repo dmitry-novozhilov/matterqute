@@ -779,10 +779,15 @@ func (s *Server) createPost(w http.ResponseWriter, r *http.Request, me *model.Us
 
 // Post публикует пост от имени p.UserId и рассылает posted по WebSocket.
 func (s *Server) Post(p *model.Post) *model.Post {
+	return s.PostAt(p, time.Now())
+}
+
+// PostAt — как Post, но с заданным временем сервера (часы клиента могут отставать).
+func (s *Server) PostAt(p *model.Post, at time.Time) *model.Post {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p.Id = model.NewId()
-	p.CreateAt = model.GetMillis()
+	p.CreateAt = at.UnixMilli()
 	p.UpdateAt = p.CreateAt
 	s.attachFiles(p)
 	s.addPost(p)

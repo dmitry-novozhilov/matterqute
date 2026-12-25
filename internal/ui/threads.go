@@ -95,6 +95,10 @@ type threadView struct {
 	focus        string    // ответ, который надо подсветить после загрузки
 	cancelLoad   context.CancelFunc
 	networkError bool // запрос не дошёл; обрыв WebSocket может обнаружиться позже
+
+	lastReplyAt int64          // CreateAt последнего ответа в ленте панели
+	readThrough int64          // по какой ответ включительно уже отметили прочитанным
+	readAcks    map[int64]bool // отправленные отметки, ещё не пришедшие по WebSocket
 }
 
 func (t *threadView) cancelRequest() {
@@ -131,6 +135,7 @@ func (m *MainWindow) openThreadAt(rootID, focus string) {
 				m.panel.feed.Highlight(focus) // перерисовка поста — до прокрутки: она ставит курсор
 				m.panel.feed.ScrollToPost(focus)
 			}
+			m.readVisibleThread()
 			return
 		}
 		if t.rootID == rootID && !m.panel.progress.w.IsHidden() {
@@ -147,6 +152,7 @@ func (m *MainWindow) openThreadAt(rootID, focus string) {
 	}
 	t := &threadView{rootID: rootID, tl: &store.Timeline{}, started: time.Now(), focus: focus}
 	m.thread = t
+	delete(m.manualUnread, rootID) // заново открыли тред, не фоновая сверка
 	m.updateThreadMarker()
 	m.panel.head.set(nil, m.threadTitleHTML(t), "")
 	m.updateFollowButton()
@@ -275,10 +281,12 @@ func (m *MainWindow) loadThread(t *threadView, focusField bool) {
 					m.panel.feed.Highlight(focus) // перерисовка поста — до прокрутки: она ставит курсор
 					m.panel.feed.ScrollToPost(focus)
 				}
-				if m.st.CRT() && t.channelID != "" {
-					delete(m.manualUnread, rootID) // открыли тред — прочитан
-					m.markThreadRead(rootID, t.channelID)
+				for _, p := range t.tl.Posts {
+					if p.RootId == rootID {
+						t.lastReplyAt = max(t.lastReplyAt, p.CreateAt)
+					}
 				}
+				m.readVisibleThread()
 			})
 		})
 	}()
@@ -336,29 +344,18 @@ func (m *MainWindow) applyToThread(p *model.Post) {
 		return
 	}
 	m.withUsers([]string{p.UserId}, func() {
-		if m.thread == t {
-			m.panel.feed.Upsert(p)
+		if m.thread != t {
+			return
+		}
+		m.panel.feed.Upsert(p)
+		if p.RootId == "" {
+			return
+		}
+		t.lastReplyAt = max(t.lastReplyAt, p.CreateAt)
+		if p.UserId != m.s.Me.Id {
+			m.readVisibleThread()
 		}
 	})
-	if m.st.CRT() && p.UserId != m.s.Me.Id && m.threadOnScreen() && !m.manualUnread[t.rootID] {
-		m.markThreadRead(t.rootID, p.ChannelId)
-	}
-}
-
-// markThreadRead отмечает тред прочитанным локально и на сервере (CRT).
-func (m *MainWindow) markThreadRead(rootID, channelID string) {
-	if m.st.ApplyThreadRead(rootID, 0, 0) {
-		m.refreshThreads()
-	}
-	team := m.st.TeamFor(channelID)
-	go func() {
-		ctx, cancel := context.WithTimeout(m.ctx, requestTimeout)
-		defer cancel()
-		_, _, err := m.s.Client.UpdateThreadReadForUser(ctx, m.s.Me.Id, team, rootID, model.GetMillis())
-		if err != nil {
-			m.log.Warn("mark thread read", "thread", rootID, "team", team, "err", err)
-		}
-	}()
 }
 
 // Реакции

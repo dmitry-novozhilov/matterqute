@@ -89,7 +89,8 @@ type MainWindow struct {
 	threadsList    *qt.QListWidget
 	threadRow      threadRowLayout
 	panel          *ThreadPanel
-	thread         *threadView // открытый в панели тред; nil — панель закрыта
+	thread         *threadView           // открытый в панели тред; nil — панель закрыта
+	threadReads    map[string]threadRead // пока идёт запрос — последняя отметка по треду
 	assets         *Assets
 	notifier       Notifier           // nil — уведомлений нет (нет шины или сервера уведомлений)
 	notes          map[string]uint32  // показанное уведомление по каналу или треду: следующее его заменит
@@ -167,6 +168,7 @@ func NewMainWindow(s *mm.Session, log *slog.Logger, initialChannel, cacheDir str
 		counts:  Counts{-1, -1},
 
 		manualUnread:   map[string]bool{},
+		threadReads:    map[string]threadRead{},
 		memberCounts:   map[string]int64{},
 		catLoading:     map[string]int{},
 		catSaving:      map[string]bool{},
@@ -184,11 +186,6 @@ func NewMainWindow(s *mm.Session, log *slog.Logger, initialChannel, cacheDir str
 			// Пока окно было неактивно, в открытом могло накопиться непрочитанное.
 			if unread, _ := m.st.Unread(m.current); unread && !m.manualUnread[m.current] {
 				m.markViewed(m.current, "")
-			}
-			if t := m.thread; t != nil && t.channelID != "" && !m.manualUnread[t.rootID] {
-				if th := m.st.Thread(t.rootID); th != nil && th.UnreadReplies > 0 {
-					m.markThreadRead(t.rootID, t.channelID)
-				}
 			}
 		}
 		return super(ev)
@@ -295,6 +292,14 @@ func NewMainWindow(s *mm.Session, log *slog.Logger, initialChannel, cacheDir str
 
 	deps.Thread = true
 	m.panel = NewThreadPanel(deps, m.closeThread)
+	// Панель получает WindowActivate от своего окна, в том числе отстёгнутого,
+	// а Show — и при переключении сервера в уже активном окне.
+	m.panel.w.OnEvent(func(super func(*qt.QEvent) bool, ev *qt.QEvent) bool {
+		if ev.Type() == qt.QEvent__WindowActivate || ev.Type() == qt.QEvent__Show {
+			m.readVisibleThread()
+		}
+		return super(ev)
+	})
 	m.wireFeed(m.panel.feed)
 	sdeps := deps
 	sdeps.Where = m.postWhere
@@ -632,6 +637,9 @@ func (m *MainWindow) reloadSidebar() {
 				previewsChanged := sb.LinkPreviews != m.st.LinkPreviews()
 				oldFormat, _ := m.st.NameFormat()
 				m.st.SetSidebar(sb)
+				if t := m.thread; t != nil {
+					m.keepThreadRead(m.st.Thread(t.rootID))
+				}
 				m.sidebarOK = true
 				for _, st := range sb.Statuses {
 					if st.UserId == m.s.Me.Id {

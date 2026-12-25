@@ -151,24 +151,6 @@ func (m *MainWindow) markUnread(f *Feed, p *model.Post) {
 	}()
 }
 
-func (m *MainWindow) markThreadUnread(p *model.Post) {
-	team := m.st.TeamFor(p.ChannelId)
-	go func() {
-		ctx, cancel := context.WithTimeout(m.ctx, requestTimeout)
-		defer cancel()
-		th, _, err := m.s.Client.SetThreadUnreadByPostId(ctx, m.s.Me.Id, team, p.RootId, p.Id)
-		m.ui(func() {
-			if err != nil {
-				m.fail("mark thread unread", fmt.Errorf("mark thread %s unread from post %s: %w", p.RootId, p.Id, err))
-				return
-			}
-			m.manualUnread[p.RootId] = true
-			m.st.ApplyThread(th)
-			m.refreshThreads()
-		})
-	}()
-}
-
 // refreshMember — участие в канале изменилось на сервере (post_unread:
 // пометили непрочитанным, может быть, в другом клиенте).
 func (m *MainWindow) refreshMember(channelID string) {

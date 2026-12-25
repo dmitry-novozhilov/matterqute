@@ -16,10 +16,7 @@ func (m *MainWindow) threadDetached() bool { return m.threadWin != nil }
 // threadOnScreen — тред перед глазами: его окно активно (отстёгнут) или
 // активно главное окно (тред в правой колонке).
 func (m *MainWindow) threadOnScreen() bool {
-	if w := m.threadWin; w != nil {
-		return w.IsActiveWindow()
-	}
-	return m.w.IsActiveWindow()
+	return m.panel.w.IsVisible() && m.panel.w.IsActiveWindow()
 }
 
 // detachThread — панель треда — в отдельное окно.

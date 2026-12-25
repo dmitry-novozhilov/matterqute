@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -24,13 +25,18 @@ import (
 func startFake(t *testing.T, crt string) (*mmfake.Server, *mm.Session) {
 	fake := mmfake.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	fake.CollapsedThreads = crt
-	srv := httptest.NewServer(fake)
+	return fake, loginFake(t, fake)
+}
+
+func loginFake(t *testing.T, handler http.Handler) *mm.Session {
+	t.Helper()
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	s, err := mm.Login(context.Background(), srv.URL, "alice", mmfake.Password, "")
 	if err != nil {
 		t.Fatalf("login to fake: %v", err)
 	}
-	return fake, s
+	return s
 }
 
 // openTown открывает окно и dev/town-square; возвращает корень засеянного треда.

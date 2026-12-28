@@ -70,7 +70,7 @@ func (m *MainWindow) selectChannel(id string) {
 	}
 }
 
-// handleLink: ~каналы и @упоминания открываем у себя, остальное — в системе.
+// handleLink: ~каналы, авторов и @упоминания открываем у себя.
 func (m *MainWindow) handleLink(link string) {
 	switch {
 	case strings.HasPrefix(link, markdown.ChannelLinkScheme):
@@ -82,6 +82,8 @@ func (m *MainWindow) handleLink(link string) {
 		if ch := m.st.ChannelByName(name, team); ch != nil {
 			m.selectChannel(ch.Id)
 		}
+	case strings.HasPrefix(link, profileLink):
+		m.showUserCardByID(strings.TrimPrefix(link, profileLink))
 	case strings.HasPrefix(link, markdown.UserLinkScheme):
 		name, _ := url.PathUnescape(strings.TrimPrefix(link, markdown.UserLinkScheme))
 		switch name {

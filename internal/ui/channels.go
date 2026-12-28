@@ -141,8 +141,32 @@ func (m *MainWindow) sidebarItems(team, channelID string) []menuItem {
 	return out
 }
 
-// channelMenu — щелчок по названию канала в шапке: то же меню, что у канала
-// в сайдбаре.
+// В личке имя и аватар открывают карточку собеседника, меню — по стрелке.
+// В остальных каналах меню открывается и по названию.
+func (m *MainWindow) newChannelHeader() *header {
+	h := newHeader("channelHeader", false, m.handleLink)
+	h.set(nil, "Выберите канал", "")
+	h.chev.SetCursor(tmp(qt.NewQCursor2(qt.PointingHandCursor)))
+	h.chev.SetToolTip("Меню канала")
+	for _, l := range []*qt.QLabel{h.title, h.icon, h.chev} {
+		l.OnMousePressEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
+			ch := m.st.Channel(m.current)
+			switch {
+			case ch == nil || e.Button() != qt.LeftButton:
+				super(e)
+			case l != h.chev && ch.Type == model.ChannelTypeDirect:
+				m.showUserCardByID(m.st.DMPeer(ch))
+			case l == h.title || l == h.chev:
+				m.channelMenu()
+			default:
+				super(e)
+			}
+		})
+	}
+	return h
+}
+
+// channelMenu — в шапке то же меню, что у канала в сайдбаре.
 func (m *MainWindow) channelMenu() {
 	items := m.sidebarItems("", m.current)
 	if len(items) == 0 {

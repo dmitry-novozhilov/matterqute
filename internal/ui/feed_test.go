@@ -655,7 +655,7 @@ func testFeedAvatarOverlay(t *testing.T) {
 		qt.QCoreApplication_SendEvent(f.view.Viewport().QObject, e.QEvent)
 	}
 	press(30, top+16)
-	if len(links) != 1 || links[0] != markdown.UserLinkScheme+"u2" {
+	if len(links) != 1 || links[0] != profileLink+"u2" {
 		t.Errorf("click on avatar: links %v, want the author card of u2", links)
 	}
 

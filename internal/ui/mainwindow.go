@@ -193,9 +193,7 @@ func NewMainWindow(s *mm.Session, log *slog.Logger, initialChannel, cacheDir str
 
 	m.setupSidebar()
 
-	m.head = newHeader("channelHeader", false, m.handleLink)
-	m.head.onTitle = m.channelMenu
-	m.head.set(nil, "Выберите канал", "")
+	m.head = m.newChannelHeader()
 	m.banner = newBanner(hostOf(s.ServerURL))
 	m.banner.OnRetry = func() {
 		select {
@@ -871,15 +869,16 @@ func (m *MainWindow) refreshHeader() {
 	ch := m.st.Channel(m.current)
 	m.updateMembersButton()
 	m.head.chev.SetVisible(ch != nil)
-	if ch != nil {
-		m.head.title.SetCursor(tmp(qt.NewQCursor2(qt.PointingHandCursor)))
-	} else {
-		m.head.title.UnsetCursor()
-	}
+	m.head.icon.UnsetCursor()
+	m.head.icon.SetToolTip("")
 	if ch == nil {
+		m.head.title.UnsetCursor()
+		m.head.title.SetToolTip("")
 		m.head.set(nil, "Выберите канал", "")
 		return
 	}
+	m.head.title.SetCursor(tmp(qt.NewQCursor2(qt.PointingHandCursor)))
+	m.head.title.SetToolTip("Меню канала")
 	var icon *qt.QPixmap
 	switch ch.Type {
 	case model.ChannelTypeOpen:
@@ -890,6 +889,9 @@ func (m *MainWindow) refreshHeader() {
 		icon = iconPixmap("users", p.Tx2, 16)
 	case model.ChannelTypeDirect:
 		peer := m.st.DMPeer(ch)
+		m.head.title.SetToolTip("Профиль собеседника")
+		m.head.icon.SetToolTip("Профиль собеседника")
+		m.head.icon.SetCursor(tmp(qt.NewQCursor2(qt.PointingHandCursor)))
 		icon = avatarPixmap(m.assets, m.st.User(peer), m.st.Username(peer), false, 16, m.refreshHeader)
 	}
 	var sub []string

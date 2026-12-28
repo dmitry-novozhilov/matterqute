@@ -54,6 +54,30 @@ func (m *MainWindow) setupSidebar() {
 	})
 	t.SetItemDelegate(d.QAbstractItemDelegate)
 
+	// Выбор строки открывает чат. Нажатие на аватар перехватываем до
+	// выбора, чтобы просмотр профиля не помечал сообщения прочитанными.
+	t.OnMousePressEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
+		if e.Button() == qt.LeftButton {
+			if id := m.sidebarAvatarAt(tmp(e.Pos())); id != "" {
+				m.showUserCardByID(id)
+				return
+			}
+		}
+		super(e)
+	})
+	t.OnMouseMoveEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
+		super(e)
+		if e.Buttons() != qt.NoButton {
+			return
+		}
+		vp := t.Viewport()
+		hand := tmp(vp.Cursor()).Shape() == qt.PointingHandCursor
+		if over := m.sidebarAvatarAt(tmp(e.Pos())) != ""; over && !hand {
+			vp.SetCursor(tmp(qt.NewQCursor2(qt.PointingHandCursor)))
+		} else if !over && hand {
+			vp.UnsetCursor()
+		}
+	})
 	t.OnItemClicked(func(it *qt.QTreeWidgetItem, _ int) {
 		if tmp(it.Data(0, channelIDRole)).ToString() == "" && tmp(it.Data(0, groupRole)).ToString() != "" {
 			m.toggleCategory(it)
@@ -264,6 +288,31 @@ func (m *MainWindow) updateCounts() {
 	}
 }
 
+const (
+	sidebarChannelX   = 12 + 24 // поле строки и отступ внутри категории
+	sidebarAvatarSize = 20
+)
+
+func sidebarAvatarPos(row *qt.QRect) (x, y int) {
+	return row.X() + sidebarChannelX - 2, row.Y() + (row.Height()-sidebarAvatarSize)/2
+}
+
+func (m *MainWindow) sidebarAvatarAt(pos *qt.QPoint) string {
+	it := m.sidebar.ItemAt(pos)
+	if it == nil {
+		return ""
+	}
+	x, y := sidebarAvatarPos(tmp(m.sidebar.VisualItemRect(it)))
+	if pos.X() < x || pos.X() >= x+sidebarAvatarSize || pos.Y() < y || pos.Y() >= y+sidebarAvatarSize {
+		return ""
+	}
+	ch := m.st.Channel(tmp(it.Data(0, channelIDRole)).ToString())
+	if ch == nil || ch.Type != model.ChannelTypeDirect || ch.DeleteAt > 0 {
+		return ""
+	}
+	return m.st.DMPeer(ch)
+}
+
 func (m *MainWindow) paintSidebarRow(p *qt.QPainter, opt *qt.QStyleOptionViewItem, it *qt.QTreeWidgetItem) {
 	pal := Pal()
 	r := tmp(opt.Rect())
@@ -330,7 +379,7 @@ func (m *MainWindow) paintSidebarRow(p *qt.QPainter, opt *qt.QStyleOptionViewIte
 		if ch == nil {
 			return
 		}
-		x += 24 // вложенные строки
+		x = r.X() + sidebarChannelX
 		unread, mentions = m.st.Unread(id)
 		muted = m.st.Muted(id)
 		label = m.st.Title(ch)
@@ -369,13 +418,13 @@ func (m *MainWindow) paintSidebarRow(p *qt.QPainter, opt *qt.QStyleOptionViewIte
 	}
 
 	if avatar != nil || iconName == "" {
-		name := label
-		p.DrawPixmap9(x-2, cy-10, avatarPixmap(m.assets, avatar, name, false, 20, m.sidebar.Viewport().Update))
+		ax, ay := sidebarAvatarPos(r)
+		p.DrawPixmap9(ax, ay, avatarPixmap(m.assets, avatar, label, false, sidebarAvatarSize, m.sidebar.Viewport().Update))
 		bg := pal.Side
 		if selected {
 			bg = pal.AccW
 		}
-		drawStatusDot(p, float64(x-2+20-7), float64(cy-10+20-7), 7, presence, bg)
+		drawStatusDot(p, float64(ax+sidebarAvatarSize-7), float64(ay+sidebarAvatarSize-7), 7, presence, bg)
 	} else {
 		p.DrawPixmap9(x, cy-8, iconPixmap(iconName, iconColor, 16))
 	}

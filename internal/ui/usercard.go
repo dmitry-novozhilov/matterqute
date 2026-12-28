@@ -13,8 +13,23 @@ import (
 	"matterqute/internal/store"
 )
 
-// showUserCard — карточка пользователя у курсора (клик по @имени или автору):
-// аватар, имя, статус, должность и «Написать». Закрывается кликом мимо или Esc.
+// У автора сообщения и собеседника в личке известен ID. Показанное имя
+// может совпадать с логином другого человека.
+const profileLink = "mm-profile:" // mm-profile:<id пользователя>
+
+func (m *MainWindow) showUserCardByID(id string) {
+	pos := qt.QCursor_Pos()
+	m.withUsers([]string{id}, func() {
+		u := m.st.User(id)
+		if u == nil {
+			m.fail("user card", fmt.Errorf("Не удалось загрузить профиль пользователя %s", id))
+			return
+		}
+		m.openUserCard(u, pos)
+	})
+}
+
+// showUserCard — клик по @упоминанию: известен только логин.
 func (m *MainWindow) showUserCard(username string) {
 	pos := qt.QCursor_Pos()
 	if u := m.st.UserByName(username); u != nil {
@@ -36,6 +51,8 @@ func (m *MainWindow) showUserCard(username string) {
 	}()
 }
 
+// openUserCard — карточка у курсора: аватар, имя, статус, должность, почта и
+// «Написать». Закрывается кликом мимо или Esc.
 func (m *MainWindow) openUserCard(u *model.User, pos *qt.QPoint) {
 	pal := Pal()
 	me := u.Id == m.s.Me.Id
@@ -43,15 +60,19 @@ func (m *MainWindow) openUserCard(u *model.User, pos *qt.QPoint) {
 
 	presence := m.st.Status(u.Id)
 	avatar := qt.NewQLabel2()
-	drawAvatar := func() {
-		pm := avatarPixmap(m.assets, u, u.Username, u.IsBot, 56, nil)
+	drawAvatar := func(loaded func()) {
+		pm := avatarPixmap(m.assets, u, u.Username, u.IsBot, 56, loaded)
 		withDot := tmp(qt.NewQPixmap5(pm))
 		p := qt.NewQPainter2(withDot.QPaintDevice)
 		drawStatusDot(p, 56-14, 56-14, 12, presence, pal.Surf)
 		free(p)
 		avatar.SetPixmap(withDot)
 	}
-	drawAvatar()
+	drawAvatar(func() {
+		if !c.closed {
+			drawAvatar(nil)
+		}
+	})
 	c.header(avatar, displayName(u), "@"+u.Username)
 	if cs := status.Current(u, time.Now()); cs != nil {
 		// Свой статус: эмодзи, текст, срок.
@@ -82,6 +103,31 @@ func (m *MainWindow) openUserCard(u *model.User, pos *qt.QPoint) {
 		role.SetWordWrap(true)
 		c.lay.AddWidget(role.QWidget)
 	}
+	if email := u.Email; email != "" {
+		addr := qt.NewQLabel2()
+		setName(addr.QObject, "userEmail")
+		addr.SetTextFormat(qt.PlainText)
+		addr.SetToolTip(email)
+		// Длинный адрес сокращаем только на экране, не сдвигая кнопку.
+		addr.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+		addr.OnResizeEvent(func(super func(*qt.QResizeEvent), e *qt.QResizeEvent) {
+			super(e)
+			addr.SetText(tmp(addr.FontMetrics()).ElidedText(email, qt.ElideMiddle, addr.Width()))
+		})
+		copyEmail := qt.NewQToolButton2()
+		copyEmail.SetIcon(icon("copy", pal.Tx2, 16))
+		copyEmail.SetToolTip("Копировать адрес электронной почты")
+		copyEmail.SetAccessibleName(copyEmail.ToolTip())
+		copyEmail.OnClicked(func() {
+			qt.QGuiApplication_Clipboard().SetText(email)
+			m.message("Адрес электронной почты скопирован")
+		})
+		row := qt.NewQHBoxLayout2()
+		row.SetSpacing(6)
+		row.AddWidget2(addr.QWidget, 1)
+		row.AddWidget(copyEmail.QWidget)
+		c.lay.AddLayout(row.QLayout)
+	}
 	write := qt.NewQPushButton3("Написать")
 	if me {
 		write.SetText("Написать себе")
@@ -110,7 +156,7 @@ func (m *MainWindow) openUserCard(u *model.User, pos *qt.QPoint) {
 			m.st.SetStatus(u.Id, st.Status)
 			statusLabel.SetText(html.EscapeString(statusLine(st, me)))
 			dot.SetPixmap(dotPixmap(statusColor(st.Status), 8))
-			drawAvatar()
+			drawAvatar(nil)
 		})
 	}()
 }
@@ -146,11 +192,7 @@ func (m *MainWindow) showIntegrationCard(p *model.Post) {
 		Pal().Acc, html.EscapeString(creatorName)))
 	from.OnLinkActivated(func(string) {
 		c.w.Close()
-		if creator != nil {
-			m.openUserCard(creator, pos)
-		} else {
-			m.showUserCard(creatorName)
-		}
+		m.showUserCardByID(p.UserId)
 	})
 	c.lay.AddSpacing(8)
 	c.lay.AddWidget(from.QWidget)

@@ -170,7 +170,7 @@ func testFilesAndMarkdown(t *testing.T, fake *mmfake.Server, s *mm.Session, uplo
 	if i := m.feed.index(alert.post.Id); i+1 < len(m.feed.items) && m.feed.items[i+1].post.UserId == bob.Id && !m.feed.startsGroup(i+1) {
 		t.Error("bob's own post is grouped under the Grafana header")
 	}
-	if strings.Contains(alert.html, markdown.UserLinkScheme+"bob") || strings.Contains(alert.avatar, bob.Id) {
+	if strings.Contains(alert.html, profileLink+bob.Id) || strings.Contains(alert.avatar, bob.Id) {
 		t.Errorf("Grafana post links to its creator (avatar %s):\n%s", alert.avatar, alert.html)
 	}
 	if !strings.Contains(alert.html, hookLink+alert.post.Id) || !strings.HasPrefix(alert.avatar, "avatar-hook:") || alert.link != hookLink+alert.post.Id || !strings.Contains(alert.html, ">Grafana</a>") {

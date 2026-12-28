@@ -15,15 +15,13 @@ type header struct {
 	f     *qt.QFrame
 	icon  *qt.QLabel
 	title *qt.QLabel
-	chev  *qt.QLabel // стрелка меню после заголовка; видна, если задан onTitle
+	chev  *qt.QLabel // стрелка меню канала после заголовка
 	sub   *qt.QLabel
 	close *qt.QToolButton
 	row   *qt.QHBoxLayout
 
 	subHTML string // вторая строка, заданная set
 	note    string // «bob печатает…» — на время вместо второй строки
-
-	onTitle func() // щелчок по заголовку (меню канала)
 }
 
 func newHeader(objectName string, closable bool, onLink func(string)) *header {
@@ -41,15 +39,6 @@ func newHeader(objectName string, closable bool, onLink func(string)) *header {
 	}
 
 	h.chev.SetVisible(false)
-	for _, l := range []*qt.QLabel{h.title, h.chev} {
-		l.OnMousePressEvent(func(super func(*qt.QMouseEvent), e *qt.QMouseEvent) {
-			if h.onTitle != nil && h.chev.IsVisible() && e.Button() == qt.LeftButton {
-				h.onTitle()
-				return
-			}
-			super(e)
-		})
-	}
 
 	top := qt.NewQHBoxLayout2()
 	top.SetSpacing(6)

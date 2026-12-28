@@ -1814,7 +1814,7 @@ func (f *Feed) parts(i int) postParts {
 	}
 	if group && !p.IsSystemMessage() {
 		pp.avatar, pp.link = f.authorAvatar(p), f.authorLink(p)
-		b.WriteString(f.authorHTML(p))
+		b.WriteString(f.authorHTML(p, pp.link))
 	} else if marks := f.marksHTML(p); marks != "" {
 		b.WriteString(`<p style="margin:0">` + marks + `</p>`)
 	}
@@ -1885,7 +1885,7 @@ func (f *Feed) authorLink(p *model.Post) string {
 	if _, ok := store.PostIntegration(p); ok {
 		return hookLink + p.Id
 	}
-	return markdown.UserLinkScheme + url.PathEscape(strings.ToLower(f.d.Names(p.UserId)))
+	return profileLink + p.UserId
 }
 
 func (f *Feed) authorAvatar(p *model.Post) string {
@@ -1911,7 +1911,7 @@ func (f *Feed) authorAvatar(p *model.Post) string {
 	return src
 }
 
-func (f *Feed) authorHTML(p *model.Post) string {
+func (f *Feed) authorHTML(p *model.Post, link string) string {
 	pal := Pal()
 	bot := ""
 	if f.isBot(p) {
@@ -1922,7 +1922,7 @@ func (f *Feed) authorHTML(p *model.Post) string {
 		marks = "&nbsp;&nbsp;" + marks
 	}
 	return fmt.Sprintf(`<p style="margin:0"><a href="%s" style="color:%s;font-weight:600;text-decoration:none">%s</a>%s&nbsp;&nbsp;<span style="font-family:'PT Mono';font-size:12px;color:%s" title="%s">%s</span>%s</p>`,
-		f.authorLink(p), pal.Tx, html.EscapeString(f.authorName(p)), bot+f.statusHTML(p)+priorityHTML(postPriority(p)),
+		link, pal.Tx, html.EscapeString(f.authorName(p)), bot+f.statusHTML(p)+priorityHTML(postPriority(p)),
 		pal.Tx2, formatTime(p.CreateAt), time.UnixMilli(p.CreateAt).Format("15:04"), marks)
 }
 
